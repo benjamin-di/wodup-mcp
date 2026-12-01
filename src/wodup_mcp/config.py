@@ -53,7 +53,6 @@ class Settings:
     trusted_subject_header: str | None = None
     trusted_issuers: tuple[str, ...] = ()
     allowed_hosts: tuple[str, ...] = ()
-    allow_plaintext_session: bool = False
 
     @property
     def base_url(self) -> str:
@@ -120,8 +119,6 @@ class Settings:
             trusted_subject_header=(env.get("WODUP_TRUSTED_SUBJECT_HEADER") or "").strip().lower() or None,
             trusted_issuers=_csv(env, "WODUP_TRUSTED_ISSUERS", strip_slash=True),
             allowed_hosts=_csv(env, "WODUP_ALLOWED_HOSTS"),
-            allow_plaintext_session=(env.get("WODUP_ALLOW_PLAINTEXT_SESSION") or "").strip().lower()
-            in {"1", "true", "yes"},
         )
 
 

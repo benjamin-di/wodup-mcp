@@ -458,6 +458,21 @@ def _normalize_component(comp: dict[str, Any], *, detailed: bool) -> dict[str, A
     return {k: v for k, v in out.items() if v is not None and v != []}
 
 
+def _clean_obj(value: Any, *, depth: int = 0) -> Any:
+    """Recursively sanitize nested provider JSON payloads (details, tieBreak)."""
+    if depth > 6:
+        return None
+    if isinstance(value, str):
+        return clean_text(value, max_len=800)
+    if isinstance(value, list):
+        return [_clean_obj(item, depth=depth + 1) for item in value[:100]]
+    if isinstance(value, dict):
+        return {
+            str(clean_text(k, max_len=80) or ""): _clean_obj(v, depth=depth + 1) for k, v in list(value.items())[:100]
+        }
+    return value
+
+
 def _normalize_result(res: dict[str, Any], *, detailed: bool) -> dict[str, Any]:
     workout = _as_dict(res.get("workout"))
     out: dict[str, Any] = {
@@ -476,9 +491,9 @@ def _normalize_result(res: dict[str, Any], *, detailed: bool) -> dict[str, Any]:
         "notes": clean_text(res.get("notes"), max_len=1200 if detailed else 240),
     }
     if detailed and res.get("details") is not None:
-        out["details"] = res.get("details")
+        out["details"] = _clean_obj(res.get("details"))
     if detailed and res.get("tieBreak") is not None:
-        out["tie_break"] = res.get("tieBreak")
+        out["tie_break"] = _clean_obj(res.get("tieBreak"))
     return {k: v for k, v in out.items() if v is not None}
 
 

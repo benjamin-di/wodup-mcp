@@ -152,6 +152,9 @@ class WodupGraphQLClient:
             )
 
         if response.status_code >= 500:
+            self._state.pause(f"http_{response.status_code}")
+            if self._shared is not None:
+                self._shared.pause(f"http_{response.status_code}")
             raise WodupError("upstream_error", log_detail=f"HTTP {response.status_code}")
 
         if response.status_code != 200:

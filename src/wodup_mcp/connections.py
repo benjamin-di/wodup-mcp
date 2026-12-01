@@ -122,28 +122,34 @@ class Connections:
     def on_signed_in(self, link: Any, session_payload: dict[str, Any]) -> str:
         ctx = getattr(link, "context", None)
         owner = getattr(ctx, "owner", "")
-        attempt = str(getattr(ctx, "target", "") or "")
+        attempt = str(getattr(ctx, "target", "") or "").strip()
+        if not owner or not attempt:
+            return "Sign-in finished without a valid connection attempt; return to Connections to try again."
         ok = self.accounts.publish_session(
             owner,
             user_agent=str(session_payload.get("user_agent") or ""),
             cookies=list(session_payload.get("cookies") or []),
             provider_user_id=str(session_payload.get("provider_user_id") or "") or None,
             account_hint=str(session_payload.get("account_hint") or "") or None,
-            expected_attempt=attempt or None,
+            expected_attempt=attempt,
         )
         if not ok:
             return "Sign-in finished after a newer change; return to Connections to check status."
         return "WodUp session connected. You can close this tab and return to your assistant."
 
-    def build_app(self) -> Starlette:
+    def build_app(self) -> Any:
         routes: list[Any] = [
+            Route("/", self._root, methods=["GET"]),
             Route("/connections/", self._index, methods=["GET"]),
             Route("/connections/start", self._start, methods=["POST"]),
             Route("/connections/disconnect", self._disconnect, methods=["POST"]),
             *self.auth.routes("/connections"),
             *self.relay.routes("/connect"),
         ]
-        return Starlette(routes=routes)
+        return self.auth.middleware(Starlette(routes=routes))
+
+    async def _root(self, _request: Request) -> Response:
+        return RedirectResponse(url="/connections/", status_code=303)
 
     async def _index(self, request: Request) -> Response:
         ident = self.auth.identity(request)
@@ -208,24 +214,49 @@ class Connections:
         return RedirectResponse(url="/connections/", status_code=303)
 
 
-class BrowserRoutes:
-    """ASGI middleware routing ``/connections/*`` and ``/connect/*`` to ``Connections`` ahead of MCP bearer auth."""
+def _host_allowed(host: str, allowed_hosts: tuple[str, ...]) -> bool:
+    if not allowed_hosts:
+        return True
+    clean = host.strip().lower()
+    if not clean:
+        return False
+    hostname = clean.split(":", 1)[0]
+    for pattern in allowed_hosts:
+        pat = pattern.strip().lower()
+        if pat.endswith(":*"):
+            if hostname == pat[:-2]:
+                return True
+        elif clean == pat or hostname == pat:
+            return True
+    return False
 
-    def __init__(self, app: Any, *, connections: Connections) -> None:
+
+class BrowserRoutes:
+    """ASGI middleware routing ``/``, ``/connections/*``, and ``/connect/*`` with Host validation."""
+
+    def __init__(self, app: Any, *, connections: Connections, allowed_hosts: tuple[str, ...] = ()) -> None:
         self.app = app
         self.connections = connections
         self.browser_app = connections.build_app()
+        self.allowed_hosts = tuple(allowed_hosts)
         prefix = connections.prefix
+        self._root = f"{prefix}/" if prefix else "/"
         self._prefixes = (
             f"{prefix}/connections",
             f"{prefix}/connect",
         )
 
     def _matches(self, path: str) -> bool:
-        return any(path == p or path.startswith(p + "/") for p in self._prefixes)
+        return path == self._root or any(path == p or path.startswith(p + "/") for p in self._prefixes)
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
         if scope.get("type") in ("http", "websocket") and self._matches(str(scope.get("path") or "")):
+            headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in (scope.get("headers") or ())}
+            if not _host_allowed(headers.get("host", ""), self.allowed_hosts):
+                if scope.get("type") == "http":
+                    resp = Response("Misdirected Request", status_code=421)
+                    await resp(scope, receive, send)
+                return
             await self.browser_app(scope, receive, send)
             return
         await self.app(scope, receive, send)

@@ -2,6 +2,21 @@
 
 All notable changes to `wodup-mcp` are documented here.
 
+## [0.1.1] - 2026-12-01
+
+### Fixed
+- Wrap `Connections.build_app()` with `BrowserAuth.middleware` so OIDC login
+  sessions and `PAGE_HEADERS` security headers are enforced; add `GET /` →
+  `/connections/` redirect.
+- Enforce `Host` allowlist validation (`421 Misdirected Request`) in
+  `BrowserRoutes` on `/`, `/connections/*`, and `/connect/*`.
+- Fail closed in `Accounts.is_disconnected()` on corrupted/unreadable control
+  records and reject empty attempt tokens in `Connections.on_signed_in()`.
+- Tighten `wodup_login` host-suffix boundary and require `session_token` cookie.
+- Recursively sanitize nested `details`/`tieBreak` strings, trip the pushback
+  breaker on HTTP `5xx`, enforce explicit `0700` state directory modes, and
+  remove the unused `allow_plaintext_session` config flag.
+
 ## [0.1.0] - 2026-12-01
 
 ### Added

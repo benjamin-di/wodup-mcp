@@ -75,3 +75,18 @@ def test_personal_only_no_sharing_routes(tmp_path: Path) -> None:
     # Personal-only service never creates grants/offers; every person resolves only to themselves.
     assert not hasattr(accounts, "share")
     assert not hasattr(accounts, "offer")
+
+
+def test_corrupted_control_record_fails_closed(tmp_path: Path) -> None:
+    settings = _people_settings(tmp_path)
+    accounts = Accounts(settings, backend_factory=lambda _pid, _s, _st: FakeBackend())
+    attempt = accounts.begin_connect("alice")
+    assert accounts.publish_session("alice", user_agent="UA", cookies=SAMPLE_COOKIE, expected_attempt=attempt)
+    assert accounts.is_disconnected("alice") is False
+
+    # Corrupt alice's authority record; is_disconnected must fail closed (True).
+    for rec in (tmp_path / "connection-authority").rglob("*.json"):
+        if "alice" in rec.name:
+            rec.write_text("{corrupt", encoding="utf-8")
+    assert accounts.is_disconnected("alice") is True
+    assert accounts.for_person("alice").status()["signed_in"] is False

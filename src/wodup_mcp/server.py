@@ -386,16 +386,17 @@ def build_http_app(
 ) -> Any:
     verifier = require_bearer(env)
     mcp, acct = build_server(settings, accounts=accounts, auth=verifier)
+    allowed = _allowed_hosts(settings, host, port)
     app = mcp.http_app(
         stateless_http=True,
         json_response=True,
         host_origin_protection=True,
-        allowed_hosts=_allowed_hosts(settings, host, port),
+        allowed_hosts=allowed,
     )
     if connections is not None:
-        return BrowserRoutes(app, connections=connections)
+        return BrowserRoutes(app, connections=connections, allowed_hosts=tuple(allowed))
     if settings.people_mode and settings.public_url and settings.login_url and settings.login_token:
-        return BrowserRoutes(app, connections=Connections(acct))
+        return BrowserRoutes(app, connections=Connections(acct), allowed_hosts=tuple(allowed))
     return app
 
 

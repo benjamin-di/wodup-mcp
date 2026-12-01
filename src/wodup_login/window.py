@@ -136,7 +136,9 @@ async def sign_in(
                 current_host = urlsplit(current_url).hostname or ""
                 if on_page is not None:
                     on_page(current_host)
-                if "/login" not in urlsplit(current_url).path and current_host.endswith("wodup.com"):
+                if "/login" not in urlsplit(current_url).path and (
+                    current_host == "wodup.com" or current_host.endswith(".wodup.com")
+                ):
                     result = await _prove(ctx)
                     if result is not None:
                         if on_saving is not None:
@@ -164,7 +166,7 @@ async def _prove(ctx: Any) -> dict[str, Any] | None:
     if not isinstance(user, dict) or not user.get("id"):
         return None
     cookies = session_cookies(await ctx.cookies())
-    if not any(c["name"] == "session_token" for c in cookies) and not cookies:
+    if not any(c["name"] == "session_token" for c in cookies):
         return None
     ua = await ctx.pages[0].evaluate("() => navigator.userAgent") if ctx.pages else ""
     out: dict[str, Any] = {

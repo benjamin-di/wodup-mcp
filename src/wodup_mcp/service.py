@@ -321,6 +321,8 @@ class Accounts:
         self._lock = threading.RLock()
         self._services: dict[str, WodupService] = {}
         self.settings.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if os.name != "nt":
+            os.chmod(self.settings.state_dir, 0o700)
         self.shared_state = StateStore(
             settings.state_dir,
             budget=settings.total_daily_budget if settings.people_mode else settings.daily_budget,
@@ -337,8 +339,13 @@ class Accounts:
         pid = check_person_id(person_id)
         if not self.settings.people_mode and pid == "default":
             return self.settings.state_dir
-        path = self.settings.state_dir / "people" / pid
+        people_root = self.settings.state_dir / "people"
+        people_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        path = people_root / pid
         path.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if os.name != "nt":
+            os.chmod(people_root, 0o700)
+            os.chmod(path, 0o700)
         return path
 
     def ensure_person(
@@ -363,8 +370,11 @@ class Accounts:
         pid = check_person_id(person_id)
         try:
             st = self.controls.status(pid, NAMESPACE)
-        except Exception:
+        except FileNotFoundError:
             return False
+        except Exception:
+            # Fail closed on unreadable, corrupted, or permission-violating control records.
+            return True
         return str(st.get("state") or "") in {"disconnected", "disconnecting"}
 
     def begin_connect(self, person_id: str) -> str:

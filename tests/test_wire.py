@@ -97,3 +97,59 @@ def test_http_rejects_untrusted_host_and_origin_headers(tmp_path: Path) -> None:
             json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
         )
         assert bad_origin.status_code == 403
+
+
+def test_connections_middleware_headers_host_guard_and_attempt_fence(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from signin_window.oidc import BrowserAuth, OIDCConfig
+
+    from wodup_mcp.connections import Connections
+
+    settings = Settings(
+        state_dir=tmp_path,
+        session_key=os.urandom(32),
+        trusted_person_header="x-fleet-person",
+        public_url="https://wodup.connect.example.com",
+        login_url="http://wodup-mcp-login:8080",
+        login_token="l" * 40,
+    )
+    accounts = Accounts(settings, backend_factory=lambda _pid, _s, _st: FakeBackend())
+    auth = BrowserAuth(
+        OIDCConfig(
+            "https://id.example.com",
+            "wodup-connections",
+            "https://wodup.connect.example.com",
+            tmp_path / "browser-sessions",
+            cookie_name="__Host-wodup-connections",
+            required_group="mcp-wodup",
+            claim_names=("person_id",),
+        ),
+        home="/connections/",
+    )
+    conns = Connections(accounts, auth=auth, claim="person_id")
+    token = "c" * 40
+    app = build_http_app(settings, accounts=accounts, connections=conns, env={"MCP_BEARER_TOKEN": token})
+
+    with TestClient(app, base_url="https://wodup.connect.example.com", follow_redirects=False) as client:
+        # Untrusted Host header must be rejected on /connections/ too.
+        bad = client.get("/connections/", headers={"Host": "evil.example.com"})
+        assert bad.status_code == 421
+
+        # Root redirects to /connections/.
+        root = client.get("/")
+        assert root.status_code == 303
+        assert root.headers["location"] == "/connections/"
+
+        # Unauthenticated /connections/ redirects to /connections/login with PAGE_HEADERS from BrowserAuth.middleware.
+        idx = client.get("/connections/")
+        assert idx.status_code == 303
+        assert idx.headers["location"] == "/connections/login"
+        assert idx.headers.get("x-frame-options") == "DENY"
+        assert "no-store" in (idx.headers.get("cache-control") or "")
+
+    # Empty attempt target must be refused (never silently opens a fresh attempt).
+    bad_link = SimpleNamespace(context=SimpleNamespace(owner="alice", target=""))
+    msg = conns.on_signed_in(bad_link, {"user_agent": "UA", "cookies": SAMPLE_COOKIE})
+    assert "without a valid connection attempt" in msg
+    assert accounts.for_person("alice").status()["signed_in"] is False
