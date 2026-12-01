@@ -1,0 +1,20 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.benjamin-di/wodup-mcp",
+  "description": "MCP server for WodUp: workout history, gym WOD schedules, lift PRs, and movement progression.",
+  "repository": {
+    "url": "https://github.com/benjamin-di/wodup-mcp",
+    "source": "github"
+  },
+  "version": "0.1.0",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "wodup-mcp",
+      "version": "0.1.0",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}

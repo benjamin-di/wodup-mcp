@@ -1,0 +1,98 @@
+[project]
+name = "wodup-mcp"
+version = "0.1.0"
+description = "MCP server for WodUp: workout history, gym WOD schedules, lift PRs, and movement progression over WodUp's GraphQL API"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "benjamin-di" }]
+requires-python = ">=3.12"
+keywords = ["mcp", "model-context-protocol", "wodup", "crossfit", "fitness", "workouts"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Utilities",
+]
+dependencies = [
+    "fastmcp==4.1.2",
+    "httpx>=0.28.1",
+    "cryptography>=50.0.0",
+    "platformdirs>=4.3",
+    "signin-window[oidc]>=0.17.1,<0.18",
+    "account-connections>=1.7.2,<2",
+    "starlette>=1.3.1,<2",
+    "joserfc>=1.7.6",
+    "idna>=3.15",
+    "pydantic-settings>=2.14.2",
+    "pyjwt>=2.13.0",
+    "python-multipart>=0.0.31",
+    "authlib>=1.9.1",
+    "dnspython>=2.9.0",
+    "fastmcp-slim>=4.1.2",
+]
+
+[project.urls]
+Homepage = "https://github.com/benjamin-di/wodup-mcp"
+Issues = "https://github.com/benjamin-di/wodup-mcp/issues"
+
+[project.optional-dependencies]
+login = ["patchright==1.61.2"]
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.14", "mypy>=1.14"]
+
+[tool.uv]
+constraint-dependencies = [
+    "starlette>=1.3.1,<2",
+    "cryptography>=50.0.0",
+    "joserfc>=1.7.6",
+    "idna>=3.15",
+    "pydantic-settings>=2.14.2",
+    "pyjwt>=2.13.0",
+    "python-multipart>=0.0.31",
+    "authlib>=1.9.1",
+    "dnspython>=2.9.0",
+    "fastmcp-slim>=4.1.2",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/wodup_mcp", "src/wodup_login"]
+
+[project.scripts]
+wodup-mcp = "wodup_mcp.cli:main"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["tests"]
+addopts = "-q -m 'not live'"
+markers = [
+    "live: contacts live wodup.com (explicit -m live, never run in CI)",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM"]
+ignore = ["SIM105"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["wodup_mcp", "wodup_login"]
+
+[tool.mypy]
+python_version = "3.12"
+warn_unused_ignores = true
+ignore_missing_imports = true
+
+[tool.hatch.build.hooks.custom]
+stamps = { wodup-mcp = "src/wodup_mcp/build_identity.json" }

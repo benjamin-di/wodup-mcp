@@ -1,0 +1,713 @@
+"""Named GraphQL operations for WodUp and response normalizers.
+
+Every field and argument in ``OPERATIONS`` was verified against WodUp's live GraphQL schema
+(``https://www.wodup.com/api/graphql``). All provider-controlled text fields pass through ``clean_text``
+to strip ANSI escape sequences and control characters before reaching the model.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+CURRENT_USER_QUERY = """\
+query CurrentUserProfile {
+  currentUser {
+    id
+    name
+    email
+    username
+    timeZone
+    timeZoneAbbreviation
+    prCount
+    resultsCount
+    subscribedGyms {
+      id
+      name
+      slug
+      timeZone
+    }
+  }
+}
+"""
+
+TIMELINE_QUERY = """\
+query TimelineRange($startDate: Date!, $endDate: Date!) {
+  currentUser {
+    id
+    timeZone
+    activityTimeline(startDate: $startDate, endDate: $endDate) {
+      id
+      date
+      completedWodsOccursOnDate {
+        id
+        name
+        occursOn
+        coachNotes
+        classType {
+          id
+          name
+        }
+        gym {
+          id
+          name
+          slug
+          timeZone
+        }
+        results(isExtraWork: false, currentUser: true) {
+          id
+          type
+          wodComponentId
+          pr
+          prAmount
+          notes
+          description
+          doneOn
+          doneAt
+          scaling
+          score
+          tieBreak
+          perceivedExertion
+          status
+          prefix
+          details
+          workout {
+            id
+            name
+            type
+            description
+          }
+        }
+        wodComponents {
+          id
+          prefix
+          rowOrder
+          name
+          preInstructions
+          postInstructions
+          notes
+          workout {
+            id
+            type
+            name
+            description
+            movements {
+              id
+              name
+              slug
+              category
+            }
+          }
+        }
+      }
+      completedWodsOccursOnDifferentDate {
+        id
+        name
+        occursOn
+      }
+    }
+  }
+}
+"""
+
+SCHEDULE_QUERY = """\
+query GymSchedule($startDate: Date!, $endDate: Date!) {
+  currentUser {
+    id
+    timeZone
+    subscribedGyms {
+      id
+      name
+      slug
+      timeZone
+      publishedWods(startDate: $startDate, endDate: $endDate, limit: 60) {
+        id
+        name
+        occursOn
+        publishAt
+        coachNotes
+        classType {
+          id
+          name
+        }
+        wodComponents {
+          id
+          prefix
+          rowOrder
+          name
+          preInstructions
+          postInstructions
+          notes
+          workout {
+            id
+            type
+            name
+            description
+            movements {
+              id
+              name
+              slug
+              category
+            }
+          }
+        }
+      }
+      publishedPersonalWods(currentUser: true, startDate: $startDate, endDate: $endDate, limit: 60) {
+        id
+        name
+        occursOn
+        publishAt
+        coachNotes
+        classType {
+          id
+          name
+        }
+        wodComponents {
+          id
+          prefix
+          rowOrder
+          name
+          preInstructions
+          postInstructions
+          notes
+          workout {
+            id
+            type
+            name
+            description
+            movements {
+              id
+              name
+              slug
+              category
+            }
+          }
+        }
+      }
+    }
+  }
+}
+"""
+
+WOD_DETAIL_QUERY = """\
+query WodDetail($id: ID!) {
+  wod(id: $id) {
+    id
+    name
+    occursOn
+    publishAt
+    coachNotes
+    currentUserCanLog
+    classType {
+      id
+      name
+    }
+    gym {
+      id
+      name
+      slug
+      timeZone
+    }
+    wodComponents {
+      id
+      prefix
+      rowOrder
+      name
+      section
+      level
+      preInstructions
+      postInstructions
+      notes
+      workout {
+        id
+        type
+        name
+        description
+        officialInstructions
+        details
+        movements {
+          id
+          name
+          slug
+          category
+        }
+      }
+    }
+    results(currentUser: true) {
+      id
+      type
+      wodComponentId
+      pr
+      prAmount
+      notes
+      description
+      doneOn
+      doneAt
+      scaling
+      score
+      tieBreak
+      perceivedExertion
+      status
+      prefix
+      details
+    }
+  }
+}
+"""
+
+PRS_AND_STATS_QUERY = """\
+query AthletePrsAndStats($duration: Int) {
+  currentUser {
+    id
+    prCount
+    resultsCount
+    resultStats(duration: $duration) {
+      prCount
+      resultDateCount
+    }
+    heaviestLoadStats {
+      id
+      load
+      loadUnit
+      standardizedLoad
+      reps
+      doneAt
+      resultId
+      movement {
+        id
+        name
+        slug
+        category
+      }
+    }
+    movementStats {
+      movementId
+      resultCount
+      repsTotal
+      distanceTotal
+      movement {
+        id
+        name
+        slug
+        category
+      }
+    }
+  }
+}
+"""
+
+SEARCH_MOVEMENTS_QUERY = """\
+query SearchMovements($terms: [String!]!, $limit: Int!) {
+  searchMovements(nameContainsAll: $terms, limit: $limit) {
+    id
+    name
+    slug
+    category
+    hasLoad
+    hasReps
+    hasDistance
+    hasDuration
+    hasCalories
+    isComplex
+  }
+}
+"""
+
+MOVEMENT_HISTORY_QUERY = """\
+query MovementHistory($movementId: ID!) {
+  currentUser {
+    id
+    strengthPrsForMovement(movementId: $movementId) {
+      id
+      reps
+      load
+      loadUnit
+      standardizedLoad
+      doneAt
+      resultId
+      movement {
+        id
+        name
+        slug
+      }
+    }
+    resultsForMovement(movementId: $movementId) {
+      id
+      type
+      doneOn
+      doneAt
+      pr
+      prAmount
+      scaling
+      score
+      description
+      notes
+      perceivedExertion
+      details
+      wodId
+      workout {
+        id
+        name
+        type
+        description
+      }
+      outputs {
+        id
+        reps
+        load
+        loadUnit
+        distance
+        distanceUnit
+        duration
+        durationUnit
+        doneAt
+      }
+    }
+  }
+}
+"""
+
+OPERATIONS: dict[str, str] = {
+    "CurrentUserProfile": CURRENT_USER_QUERY,
+    "TimelineRange": TIMELINE_QUERY,
+    "GymSchedule": SCHEDULE_QUERY,
+    "WodDetail": WOD_DETAIL_QUERY,
+    "AthletePrsAndStats": PRS_AND_STATS_QUERY,
+    "SearchMovements": SEARCH_MOVEMENTS_QUERY,
+    "MovementHistory": MOVEMENT_HISTORY_QUERY,
+}
+
+
+def clean_text(value: Any, *, max_len: int = 2000) -> str | None:
+    """Strip ANSI escape sequences and control characters from provider-supplied strings."""
+    if value is None:
+        return None
+    text = str(value)
+    text = _ANSI_RE.sub("", text)
+    text = _CTRL_RE.sub("", text)
+    text = text.strip()
+    if not text:
+        return None
+    if len(text) > max_len:
+        return text[: max_len - 1] + "…"
+    return text
+
+
+def wod_url(wod_id: str | None) -> str | None:
+    if not wod_id:
+        return None
+    return f"https://www.wodup.com/wods/{wod_id}"
+
+
+def normalize_profile(user: dict[str, Any]) -> dict[str, Any]:
+    gyms = [
+        {
+            "id": str(g.get("id") or ""),
+            "name": clean_text(g.get("name"), max_len=120),
+            "slug": clean_text(g.get("slug"), max_len=120),
+            "time_zone": clean_text(g.get("timeZone"), max_len=64),
+        }
+        for g in (user.get("subscribedGyms") or [])
+        if isinstance(g, dict)
+    ]
+    return {
+        "id": str(user.get("id") or ""),
+        "name": clean_text(user.get("name"), max_len=120),
+        "username": clean_text(user.get("username"), max_len=120),
+        "time_zone": clean_text(user.get("timeZone"), max_len=64),
+        "pr_count": user.get("prCount"),
+        "results_count": user.get("resultsCount"),
+        "gyms": gyms,
+    }
+
+
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _normalize_component(comp: dict[str, Any], *, detailed: bool) -> dict[str, Any]:
+    workout = _as_dict(comp.get("workout"))
+    movements = [
+        {
+            "id": str(m.get("id") or ""),
+            "name": clean_text(m.get("name"), max_len=120),
+            "slug": clean_text(m.get("slug"), max_len=120),
+            "category": clean_text(m.get("category"), max_len=64),
+        }
+        for m in (workout.get("movements") or [])
+        if isinstance(m, dict)
+    ]
+    out: dict[str, Any] = {
+        "id": str(comp.get("id") or ""),
+        "prefix": clean_text(comp.get("prefix"), max_len=32),
+        "name": clean_text(comp.get("name") or workout.get("name"), max_len=160),
+        "workout_type": clean_text(workout.get("type"), max_len=64),
+        "description": clean_text(workout.get("description"), max_len=2000 if detailed else 400),
+        "movements": [m["name"] for m in movements if m.get("name")] if not detailed else movements,
+    }
+    if detailed:
+        out["section"] = clean_text(comp.get("section"), max_len=64)
+        out["level"] = clean_text(comp.get("level"), max_len=64)
+        out["pre_instructions"] = clean_text(comp.get("preInstructions"), max_len=1200)
+        out["post_instructions"] = clean_text(comp.get("postInstructions"), max_len=1200)
+        out["notes"] = clean_text(comp.get("notes"), max_len=1200)
+        out["official_instructions"] = clean_text(workout.get("officialInstructions"), max_len=1200)
+    return {k: v for k, v in out.items() if v is not None and v != []}
+
+
+def _normalize_result(res: dict[str, Any], *, detailed: bool) -> dict[str, Any]:
+    workout = _as_dict(res.get("workout"))
+    out: dict[str, Any] = {
+        "id": str(res.get("id") or ""),
+        "type": clean_text(res.get("type"), max_len=64),
+        "wod_component_id": str(res["wodComponentId"]) if res.get("wodComponentId") else None,
+        "workout_name": clean_text(workout.get("name"), max_len=160),
+        "done_on": clean_text(res.get("doneOn"), max_len=32),
+        "done_at": clean_text(res.get("doneAt"), max_len=64),
+        "scaling": clean_text(res.get("scaling"), max_len=32),
+        "score": res.get("score"),
+        "description": clean_text(res.get("description"), max_len=800 if detailed else 240),
+        "pr": bool(res.get("pr")),
+        "pr_amount": res.get("prAmount"),
+        "perceived_exertion": res.get("perceivedExertion"),
+        "notes": clean_text(res.get("notes"), max_len=1200 if detailed else 240),
+    }
+    if detailed and res.get("details") is not None:
+        out["details"] = res.get("details")
+    if detailed and res.get("tieBreak") is not None:
+        out["tie_break"] = res.get("tieBreak")
+    return {k: v for k, v in out.items() if v is not None}
+
+
+def normalize_timeline(
+    days: list[dict[str, Any]],
+    *,
+    detailed: bool = False,
+    limit: int = 30,
+) -> tuple[list[dict[str, Any]], bool]:
+    workouts: list[dict[str, Any]] = []
+    truncated = False
+    for day in days:
+        if not isinstance(day, dict):
+            continue
+        date_str = clean_text(day.get("date"), max_len=32)
+        for wod in day.get("completedWodsOccursOnDate") or []:
+            if not isinstance(wod, dict):
+                continue
+            if len(workouts) >= limit:
+                truncated = True
+                break
+            wid = str(wod.get("id") or "")
+            gym = _as_dict(wod.get("gym"))
+            class_type = _as_dict(wod.get("classType"))
+            entry: dict[str, Any] = {
+                "wod_id": wid,
+                "url": wod_url(wid),
+                "date": clean_text(wod.get("occursOn") or date_str, max_len=32),
+                "name": clean_text(wod.get("name"), max_len=160),
+                "gym": clean_text(gym.get("name"), max_len=120),
+                "class_type": clean_text(class_type.get("name"), max_len=80),
+                "results": [
+                    _normalize_result(r, detailed=detailed) for r in (wod.get("results") or []) if isinstance(r, dict)
+                ],
+                "components": [
+                    _normalize_component(c, detailed=detailed)
+                    for c in (wod.get("wodComponents") or [])
+                    if isinstance(c, dict)
+                ],
+            }
+            if detailed:
+                entry["coach_notes"] = clean_text(wod.get("coachNotes"), max_len=1200)
+            workouts.append({k: v for k, v in entry.items() if v is not None})
+        if truncated:
+            break
+    return workouts, truncated
+
+
+def normalize_schedule(gyms: list[dict[str, Any]], *, limit: int = 30) -> tuple[list[dict[str, Any]], bool]:
+    items: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    truncated = False
+    for gym in gyms:
+        if not isinstance(gym, dict):
+            continue
+        gym_name = clean_text(gym.get("name"), max_len=120)
+        for kind, field_name in (("gym", "publishedWods"), ("personal", "publishedPersonalWods")):
+            for wod in gym.get(field_name) or []:
+                if not isinstance(wod, dict):
+                    continue
+                wid = str(wod.get("id") or "")
+                if wid and wid in seen_ids:
+                    continue
+                if len(items) >= limit:
+                    truncated = True
+                    break
+                if wid:
+                    seen_ids.add(wid)
+                class_type = _as_dict(wod.get("classType"))
+                entry: dict[str, Any] = {
+                    "wod_id": wid,
+                    "url": wod_url(wid),
+                    "occurs_on": clean_text(wod.get("occursOn"), max_len=32),
+                    "name": clean_text(wod.get("name"), max_len=160),
+                    "gym": gym_name,
+                    "kind": kind,
+                    "class_type": clean_text(class_type.get("name"), max_len=80),
+                    "coach_notes": clean_text(wod.get("coachNotes"), max_len=600),
+                    "components": [
+                        _normalize_component(c, detailed=False)
+                        for c in (wod.get("wodComponents") or [])
+                        if isinstance(c, dict)
+                    ],
+                }
+                items.append({k: v for k, v in entry.items() if v is not None})
+            if truncated:
+                break
+        if truncated:
+            break
+    items.sort(key=lambda item: (str(item.get("occurs_on") or ""), str(item.get("name") or "")))
+    return items, truncated
+
+
+def normalize_wod_detail(wod: dict[str, Any]) -> dict[str, Any]:
+    wid = str(wod.get("id") or "")
+    gym = _as_dict(wod.get("gym"))
+    class_type = _as_dict(wod.get("classType"))
+    out: dict[str, Any] = {
+        "wod_id": wid,
+        "url": wod_url(wid),
+        "name": clean_text(wod.get("name"), max_len=160),
+        "occurs_on": clean_text(wod.get("occursOn"), max_len=32),
+        "publish_at": clean_text(wod.get("publishAt"), max_len=64),
+        "gym": clean_text(gym.get("name"), max_len=120),
+        "class_type": clean_text(class_type.get("name"), max_len=80),
+        "coach_notes": clean_text(wod.get("coachNotes"), max_len=2000),
+        "components": [
+            _normalize_component(c, detailed=True) for c in (wod.get("wodComponents") or []) if isinstance(c, dict)
+        ],
+        "results": [_normalize_result(r, detailed=True) for r in (wod.get("results") or []) if isinstance(r, dict)],
+    }
+    return {k: v for k, v in out.items() if v is not None}
+
+
+def normalize_prs(
+    user: dict[str, Any],
+    *,
+    movement_filter: str | None = None,
+    limit: int = 50,
+) -> dict[str, Any]:
+    needle = (movement_filter or "").strip().casefold()
+    loads: list[dict[str, Any]] = []
+    for item in user.get("heaviestLoadStats") or []:
+        if not isinstance(item, dict):
+            continue
+        mov = _as_dict(item.get("movement"))
+        name = clean_text(mov.get("name"), max_len=120) or ""
+        if needle and needle not in name.casefold():
+            continue
+        loads.append(
+            {
+                "movement_id": str(mov.get("id") or ""),
+                "movement": name,
+                "category": clean_text(mov.get("category"), max_len=64),
+                "load": item.get("load"),
+                "load_unit": clean_text(item.get("loadUnit"), max_len=16),
+                "reps": item.get("reps"),
+                "done_at": clean_text(item.get("doneAt"), max_len=64),
+            }
+        )
+    loads.sort(key=lambda x: (str(x.get("movement") or "").casefold(), -(x.get("load") or 0)))
+
+    stats: list[dict[str, Any]] = []
+    for item in user.get("movementStats") or []:
+        if not isinstance(item, dict):
+            continue
+        mov = _as_dict(item.get("movement"))
+        name = clean_text(mov.get("name"), max_len=120) or ""
+        if needle and needle not in name.casefold():
+            continue
+        stats.append(
+            {
+                "movement_id": str(mov.get("id") or item.get("movementId") or ""),
+                "movement": name,
+                "result_count": item.get("resultCount"),
+                "reps_total": item.get("repsTotal"),
+                "distance_total": item.get("distanceTotal"),
+            }
+        )
+    stats.sort(key=lambda x: -(x.get("result_count") or 0))
+
+    rstats = _as_dict(user.get("resultStats"))
+    return {
+        "summary": {
+            "total_prs": user.get("prCount"),
+            "total_results": user.get("resultsCount"),
+            "window_prs": rstats.get("prCount"),
+            "window_active_days": rstats.get("resultDateCount"),
+        },
+        "heaviest_loads": loads[:limit],
+        "heaviest_loads_truncated": len(loads) > limit,
+        "top_movements": stats[:limit],
+        "top_movements_truncated": len(stats) > limit,
+    }
+
+
+def normalize_movement_history(
+    movement: dict[str, Any],
+    user: dict[str, Any],
+    *,
+    limit: int = 30,
+) -> dict[str, Any]:
+    prs = [
+        {
+            "reps": p.get("reps"),
+            "load": p.get("load"),
+            "load_unit": clean_text(p.get("loadUnit"), max_len=16),
+            "done_at": clean_text(p.get("doneAt"), max_len=64),
+        }
+        for p in (user.get("strengthPrsForMovement") or [])
+        if isinstance(p, dict)
+    ]
+    raw_results = [r for r in (user.get("resultsForMovement") or []) if isinstance(r, dict)]
+    raw_results.sort(key=lambda r: str(r.get("doneAt") or r.get("doneOn") or ""), reverse=True)
+    truncated = len(raw_results) > limit
+    results: list[dict[str, Any]] = []
+    for r in raw_results[:limit]:
+        norm = _normalize_result(r, detailed=False)
+        if r.get("wodId"):
+            norm["wod_id"] = str(r["wodId"])
+            norm["url"] = wod_url(str(r["wodId"]))
+        outputs = [
+            {
+                k: v
+                for k, v in {
+                    "reps": o.get("reps"),
+                    "load": o.get("load"),
+                    "load_unit": clean_text(o.get("loadUnit"), max_len=16),
+                    "distance": o.get("distance"),
+                    "distance_unit": clean_text(o.get("distanceUnit"), max_len=16),
+                    "duration": o.get("duration"),
+                    "duration_unit": clean_text(o.get("durationUnit"), max_len=16),
+                }.items()
+                if v is not None
+            }
+            for o in (r.get("outputs") or [])
+            if isinstance(o, dict)
+        ]
+        if outputs:
+            norm["outputs"] = outputs
+        results.append(norm)
+    return {
+        "movement": {
+            "id": str(movement.get("id") or ""),
+            "name": clean_text(movement.get("name"), max_len=120),
+            "slug": clean_text(movement.get("slug"), max_len=120),
+            "category": clean_text(movement.get("category"), max_len=64),
+        },
+        "strength_prs": prs,
+        "results": results,
+        "truncated": truncated,
+    }
