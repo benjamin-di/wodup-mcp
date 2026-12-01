@@ -1,0 +1,100 @@
+{
+  "schema": 1,
+  "service": "wodup-mcp",
+  "coverage": {
+    "tools": 7,
+    "prompts": 0,
+    "resources": 0,
+    "resource_templates": 0,
+    "instructions": 0,
+    "cli": 0,
+    "environment": 0,
+    "configuration": 0,
+    "profiles": 0,
+    "web": 6
+  },
+  "tools": [
+    {
+      "name": "wodup_connect",
+      "parameters": []
+    },
+    {
+      "name": "wodup_get_movement_history",
+      "parameters": [
+        "limit",
+        "movement"
+      ]
+    },
+    {
+      "name": "wodup_get_prs",
+      "parameters": [
+        "duration_days",
+        "limit",
+        "movement"
+      ]
+    },
+    {
+      "name": "wodup_get_schedule",
+      "parameters": [
+        "end_date",
+        "limit",
+        "start_date"
+      ]
+    },
+    {
+      "name": "wodup_get_timeline",
+      "parameters": [
+        "end_date",
+        "limit",
+        "response_format",
+        "start_date"
+      ]
+    },
+    {
+      "name": "wodup_get_workout",
+      "parameters": [
+        "wod_id"
+      ]
+    },
+    {
+      "name": "wodup_status",
+      "parameters": [
+        "check"
+      ]
+    }
+  ],
+  "prompts": [],
+  "resources": [],
+  "resource_templates": [],
+  "instructions": [],
+  "cli": [],
+  "environment": [],
+  "configuration": [],
+  "profiles": [],
+  "web": [
+    {
+      "name": "GET /health",
+      "description": "Unauthenticated container health probe"
+    },
+    {
+      "name": "GET /",
+      "description": "Root redirect to /connections/"
+    },
+    {
+      "name": "GET /connections/",
+      "description": "OIDC-guarded personal WodUp Connections status page"
+    },
+    {
+      "name": "POST /connections/start",
+      "description": "Start a fenced signin-window browser login attempt"
+    },
+    {
+      "name": "POST /connections/disconnect",
+      "description": "Persist durable disconnect barrier and clear session"
+    },
+    {
+      "name": "GET /connect/{id}",
+      "description": "Owner-authorized signin-window Relay page"
+    }
+  ]
+}

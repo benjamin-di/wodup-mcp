@@ -269,23 +269,89 @@ class WodupService:
             self.state.fail("wodup_get_prs", exc.code)
             raise
 
+    def _logged_movements(self) -> list[tuple[int, dict[str, Any]]]:
+        """Return the athlete's logged movements from AthletePrsAndStats as ``(result_count, movement_dict)``."""
+        try:
+            prs = self._backend.execute("AthletePrsAndStats", {"duration": 3650})
+        except WodupError:
+            return []
+        user = prs.get("currentUser")
+        if not isinstance(user, dict):
+            return []
+        by_id: dict[str, tuple[int, dict[str, Any]]] = {}
+        for stat in user.get("movementStats") or []:
+            if not isinstance(stat, dict):
+                continue
+            mov = stat.get("movement")
+            if isinstance(mov, dict) and mov.get("id"):
+                mid = str(mov["id"])
+                count = int(stat.get("resultCount") or 0)
+                by_id[mid] = (count, mov)
+        for hl in user.get("heaviestLoadStats") or []:
+            if not isinstance(hl, dict):
+                continue
+            mov = hl.get("movement")
+            if isinstance(mov, dict) and mov.get("id"):
+                mid = str(mov["id"])
+                if mid not in by_id:
+                    by_id[mid] = (1, mov)
+        return list(by_id.values())
+
     def get_movement_history(self, *, movement: str, limit: int = 25) -> dict[str, Any]:
         self._check_connected()
-        terms = [t for t in movement.strip().split() if t]
+        raw = movement.strip()
+        terms = [t for t in raw.split() if t]
         if not terms:
-            raise invalid("movement must be a non-empty movement name (e.g. 'Back Squat')")
+            raise invalid("movement must be a non-empty movement name or ID (e.g. 'Back Squat' or '2')")
         if not 1 <= limit <= MAX_LIMIT:
             raise invalid(f"limit must be between 1 and {MAX_LIMIT}")
         try:
-            search = self._backend.execute("SearchMovements", {"terms": terms, "limit": 10})
-            candidates = [m for m in (search.get("searchMovements") or []) if isinstance(m, dict)]
-            if not candidates:
-                raise WodupError("not_found")
-            needle = movement.strip().casefold()
-            chosen = next(
-                (m for m in candidates if str(m.get("name") or "").strip().casefold() == needle),
-                candidates[0],
-            )
+            candidates: list[dict[str, Any]] = []
+            chosen: dict[str, Any] | None = None
+            logged = self._logged_movements()
+
+            if raw.isdigit():
+                for _cnt, mov in logged:
+                    if str(mov.get("id") or "") == raw:
+                        chosen = mov
+                        break
+                if chosen is None:
+                    chosen = {"id": raw, "name": None, "slug": None, "category": None}
+            else:
+                needle = raw.casefold()
+                # Prefer the athlete's own logged movements so canonical movements (e.g. "Back Squat")
+                # are not shadowed by alphabetically earlier custom gym variants ("½ Back Squat").
+                logged_matches: list[tuple[tuple[int, int, int, int], dict[str, Any]]] = []
+                for count, mov in logged:
+                    name = str(mov.get("name") or "").strip()
+                    low = name.casefold()
+                    if low == needle or all(t.casefold() in low for t in terms):
+                        rank = (
+                            0 if low == needle else 1,
+                            0 if low.startswith(needle) else 1,
+                            -count,
+                            len(name),
+                        )
+                        logged_matches.append((rank, mov))
+                if logged_matches:
+                    logged_matches.sort(key=lambda item: item[0])
+                    candidates = [mov for _rank, mov in logged_matches]
+                    chosen = candidates[0]
+                else:
+                    search = self._backend.execute("SearchMovements", {"terms": terms, "limit": 25})
+                    candidates = [m for m in (search.get("searchMovements") or []) if isinstance(m, dict)]
+                    if not candidates:
+                        raise WodupError("not_found")
+
+                    def _search_rank(m: dict[str, Any]) -> tuple[int, int, int]:
+                        name = str(m.get("name") or "").strip()
+                        mid_str = str(m.get("id") or "")
+                        mid_num = int(mid_str) if mid_str.isdigit() else 10**9
+                        return (0 if name.casefold() == needle else 1, len(name), mid_num)
+
+                    candidates.sort(key=_search_rank)
+                    chosen = candidates[0]
+
             mid = str(chosen.get("id") or "")
             if not mid:
                 raise WodupError("schema_changed", log_detail="movement missing id")

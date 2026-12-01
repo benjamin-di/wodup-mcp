@@ -65,7 +65,11 @@ def test_timeline_schedule_workout_prs_and_movement_history(tmp_path: Path) -> N
     assert hist["movement"]["id"] == "mov-1"
     assert hist["strength_prs"][0]["load"] == 135.0
     assert hist["results"][0]["wod_id"] == "wod-501"
-    assert hist["other_matches"][0]["name"] == "Pause Back Squat"
+
+    # Unlogged movement falls back to SearchMovements and surfaces other_matches.
+    pause_hist = svc.get_movement_history(movement="Pause Back Squat")
+    assert pause_hist["movement"]["id"] == "mov-9"
+    assert pause_hist["other_matches"][0]["name"] == "Back Squat"
 
 
 def test_date_range_and_id_validation(tmp_path: Path) -> None:
