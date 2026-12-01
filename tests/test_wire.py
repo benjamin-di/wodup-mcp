@@ -151,8 +151,7 @@ def test_connections_middleware_headers_host_guard_and_attempt_fence(tmp_path: P
 
     # Empty attempt target must be refused (never silently opens a fresh attempt).
     bad_link = SimpleNamespace(context=SimpleNamespace(owner="alice", target=""))
-    msg = conns.on_signed_in(bad_link, {"user_agent": "UA", "cookies": SAMPLE_COOKIE})
-    assert "without a valid connection attempt" in msg
+    assert conns.on_signed_in(bad_link, {"user_agent": "UA", "cookies": SAMPLE_COOKIE}) == "failed"
     assert accounts.for_person("alice").status()["signed_in"] is False
 
 
@@ -240,8 +239,7 @@ def test_connections_signed_in_index_start_and_disconnect(tmp_path: Path, monkey
         link_id = link_path.rsplit("/", 1)[-1]
         real_link = conns.relay.find(link_id, "127.0.0.1")
         assert not isinstance(real_link, str)
-        msg = conns.on_signed_in(real_link, {"user_agent": "UA", "cookies": SAMPLE_COOKIE})
-        assert "connected" in msg.lower()
+        assert conns.on_signed_in(real_link, {"user_agent": "UA", "cookies": SAMPLE_COOKIE}) == "connected"
         connected_page = client.get("/connections/")
         assert connected_page.status_code == 200
         assert "Connected" in connected_page.text

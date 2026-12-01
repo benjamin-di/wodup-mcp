@@ -122,7 +122,7 @@ class Connections:
         owner = getattr(ctx, "owner", "")
         attempt = str(getattr(ctx, "target", "") or "").strip()
         if not owner or not attempt:
-            return "Sign-in finished without a valid connection attempt; return to Connections to try again."
+            return "failed"
         ok = self.accounts.publish_session(
             owner,
             user_agent=str(session_payload.get("user_agent") or ""),
@@ -132,8 +132,8 @@ class Connections:
             expected_attempt=attempt,
         )
         if not ok:
-            return "Sign-in finished after a newer change; return to Connections to check status."
-        return "WodUp session connected. You can close this tab and return to your assistant."
+            return "failed"
+        return "connected"
 
     def build_app(self) -> Any:
         routes: list[Any] = [
