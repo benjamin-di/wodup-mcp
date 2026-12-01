@@ -156,7 +156,9 @@ def _resolve_person(settings: Settings) -> str:
 
 
 def _result(payload: dict[str, Any], summary: str) -> ToolResult:
-    return ToolResult(content=summary, structured_content=payload)
+    # Include compact JSON in text content so MCP hosts that do not inject
+    # structuredContent into model context still receive all IDs, sets, and PRs.
+    return ToolResult(content=f"{summary}\n{_json(payload)}", structured_content=payload)
 
 
 async def _run_sync(fn: Any, *args: Any, **kwargs: Any) -> Any:

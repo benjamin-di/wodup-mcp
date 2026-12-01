@@ -449,12 +449,15 @@ def _normalize_component(comp: dict[str, Any], *, detailed: bool) -> dict[str, A
         "movements": [m["name"] for m in movements if m.get("name")] if not detailed else movements,
     }
     if detailed:
+        out["workout_id"] = str(workout.get("id") or "") or None
         out["section"] = clean_text(comp.get("section"), max_len=64)
         out["level"] = clean_text(comp.get("level"), max_len=64)
         out["pre_instructions"] = clean_text(comp.get("preInstructions"), max_len=1200)
         out["post_instructions"] = clean_text(comp.get("postInstructions"), max_len=1200)
         out["notes"] = clean_text(comp.get("notes"), max_len=1200)
         out["official_instructions"] = clean_text(workout.get("officialInstructions"), max_len=1200)
+        if workout.get("details") is not None:
+            out["workout_details"] = _clean_obj(workout.get("details"))
     return {k: v for k, v in out.items() if v is not None and v != []}
 
 
@@ -598,6 +601,11 @@ def normalize_wod_detail(wod: dict[str, Any]) -> dict[str, Any]:
         "occurs_on": clean_text(wod.get("occursOn"), max_len=32),
         "publish_at": clean_text(wod.get("publishAt"), max_len=64),
         "gym": clean_text(gym.get("name"), max_len=120),
+        "gym_id": str(gym.get("id") or "") or None,
+        "gym_time_zone": clean_text(gym.get("timeZone"), max_len=64),
+        "current_user_can_log": bool(wod["currentUserCanLog"])
+        if isinstance(wod.get("currentUserCanLog"), bool)
+        else None,
         "class_type": clean_text(class_type.get("name"), max_len=80),
         "coach_notes": clean_text(wod.get("coachNotes"), max_len=2000),
         "components": [

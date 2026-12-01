@@ -266,11 +266,16 @@ def test_e2e_streamable_http_all_seven_tools_and_isolation(tmp_path: Path) -> No
         )
         assert sc["count"] >= 1
 
-        # 5. wodup_get_workout
-        wk = _unwrap_tool(
-            _rpc(client, alice_headers, "tools/call", {"name": "wodup_get_workout", "arguments": {"wod_id": "wod-501"}})
+        # 5. wodup_get_workout (also prove ToolResult text content is self-contained with IDs & details)
+        wk_rpc = _rpc(
+            client, alice_headers, "tools/call", {"name": "wodup_get_workout", "arguments": {"wod_id": "wod-501"}}
         )
+        wk_text = wk_rpc["result"]["content"][0]["text"]
+        assert "wod-501" in wk_text and "Back Squat" in wk_text
+        wk = _unwrap_tool(wk_rpc)
         assert wk["wod_id"] == "wod-501"
+        assert wk["current_user_can_log"] is True
+        assert wk["components"][0]["workout_id"] == "wk-1"
         assert len(wk["components"]) >= 1
 
         # 6. wodup_get_prs (filtered + unfiltered)
