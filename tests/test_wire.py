@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastmcp import Client
@@ -153,3 +154,85 @@ def test_connections_middleware_headers_host_guard_and_attempt_fence(tmp_path: P
     msg = conns.on_signed_in(bad_link, {"user_agent": "UA", "cookies": SAMPLE_COOKIE})
     assert "without a valid connection attempt" in msg
     assert accounts.for_person("alice").status()["signed_in"] is False
+
+
+def test_connections_signed_in_index_start_and_disconnect(tmp_path: Path, monkeypatch: Any) -> None:
+    from types import SimpleNamespace
+
+    from signin_window.oidc import BrowserAuth, OIDCConfig
+
+    from wodup_mcp.connections import Connections
+
+    settings = Settings(
+        state_dir=tmp_path,
+        session_key=os.urandom(32),
+        trusted_person_header="x-fleet-person",
+        public_url="https://wodup.connect.example.com",
+        login_url="http://wodup-mcp-login:8080",
+        login_token="l" * 40,
+    )
+    accounts = Accounts(settings, backend_factory=lambda _pid, _s, _st: FakeBackend())
+    auth = BrowserAuth(
+        OIDCConfig(
+            "https://id.example.com",
+            "wodup-connections",
+            "https://wodup.connect.example.com",
+            tmp_path / "browser-sessions",
+            cookie_name="__Host-wodup-connections",
+            required_group="mcp-wodup",
+            claim_names=("person_id",),
+        ),
+        home="/connections/",
+    )
+    conns = Connections(accounts, auth=auth, claim="person_id")
+    fake_ident = {"sub": "user-1", "label": "Alice", "claims": {"person_id": "alice"}, "groups": ["mcp-wodup"]}
+    monkeypatch.setattr(auth, "identity", lambda _req: fake_ident)
+    monkeypatch.setattr(auth, "require_fresh", lambda _req, **_kw: None)
+    created_contexts: list[Any] = []
+
+    def _fake_create(owner: str, **kwargs: Any) -> Any:
+        created_contexts.append((owner, kwargs.get("context")))
+        return SimpleNamespace(url="/connect/fake-token")
+
+    monkeypatch.setattr(conns.relay, "create", _fake_create)
+
+    token = "c" * 40
+    app = build_http_app(settings, accounts=accounts, connections=conns, env={"MCP_BEARER_TOKEN": token})
+
+    with TestClient(app, base_url="https://wodup.connect.example.com", follow_redirects=False) as client:
+        # Signed-in GET /connections/ when not connected must render 200 OK with neutral badge.
+        page = client.get("/connections/")
+        assert page.status_code == 200
+        assert "Not connected" in page.text
+        assert "Connect WodUp" in page.text
+        assert "Disconnect" not in page.text
+
+        # POST /connections/start creates a relay link with attempt context and redirects 303.
+        started = client.post(
+            "/connections/start",
+            headers={"Origin": "https://wodup.connect.example.com"},
+        )
+        assert started.status_code == 303
+        assert started.headers["location"] == "/connect/fake-token"
+        assert len(created_contexts) == 1
+        owner, ctx = created_contexts[0]
+        assert owner == "alice"
+        assert ctx.target
+
+        # Complete sign-in with matching attempt -> Connected page renders with Disconnect button.
+        msg = conns.on_signed_in(SimpleNamespace(context=ctx), {"user_agent": "UA", "cookies": SAMPLE_COOKIE})
+        assert "connected" in msg.lower()
+        connected_page = client.get("/connections/")
+        assert connected_page.status_code == 200
+        assert "Connected" in connected_page.text
+        assert "Reconnect WodUp" in connected_page.text
+        assert "Disconnect" in connected_page.text
+
+        # POST /connections/disconnect clears the session and redirects 303.
+        disc = client.post(
+            "/connections/disconnect",
+            headers={"Origin": "https://wodup.connect.example.com"},
+        )
+        assert disc.status_code == 303
+        assert disc.headers["location"] == "/connections/"
+        assert accounts.for_person("alice").status()["signed_in"] is False

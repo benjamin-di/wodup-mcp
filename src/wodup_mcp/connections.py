@@ -160,24 +160,33 @@ class Connections:
         svc = self.accounts.for_person(person)
         disconnected = self.accounts.is_disconnected(person)
         signed_in = svc.session.load() is not None and not disconnected
-        status_badge = badge("Connected", "ok") if signed_in else badge("Not connected", "muted")
+        status_badge = badge("Connected", "ok") if signed_in else badge("Not connected", "neutral")
         body = (
-            f"<section>{status_badge}"
+            f'<article><div class="card-head"><h2>WodUp account</h2>{status_badge}</div>'
+            f'<div class="actions">'
             f'<form method="post" action="/connections/start">'
             f'<button type="submit">{"Reconnect WodUp" if signed_in else "Connect WodUp"}</button></form>'
         )
         if signed_in:
             body += (
-                '<form method="post" action="/connections/disconnect"><button type="submit">Disconnect</button></form>'
+                '<form method="post" action="/connections/disconnect">'
+                '<button type="submit" class="secondary">Disconnect</button></form>'
             )
-        body += "</section>"
+        body += (
+            '<form method="post" action="/connections/logout">'
+            '<button type="submit" class="secondary">Sign out</button></form>'
+            "</div></article>"
+        )
         return HTMLResponse(
             connection_page(
-                "WodUp connection",
+                "WodUp",
                 body,
                 intro="Sign in to WodUp in a private browser window. Nothing is typed or clicked for you.",
+                login_url=self.path + "login",
+                suite=self.auth.suite(request),
                 identity=page_identity(),
-            )
+            ),
+            headers={"Cache-Control": "no-store"},
         )
 
     async def _start(self, request: Request) -> Response:
