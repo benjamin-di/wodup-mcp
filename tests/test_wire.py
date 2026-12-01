@@ -157,8 +157,6 @@ def test_connections_middleware_headers_host_guard_and_attempt_fence(tmp_path: P
 
 
 def test_connections_signed_in_index_start_and_disconnect(tmp_path: Path, monkeypatch: Any) -> None:
-    from types import SimpleNamespace
-
     from signin_window.oidc import BrowserAuth, OIDCConfig
 
     from wodup_mcp.connections import Connections
@@ -185,16 +183,14 @@ def test_connections_signed_in_index_start_and_disconnect(tmp_path: Path, monkey
         home="/connections/",
     )
     conns = Connections(accounts, auth=auth, claim="person_id")
-    fake_ident = {"sub": "user-1", "label": "Alice", "claims": {"person_id": "alice"}, "groups": ["mcp-wodup"]}
-    monkeypatch.setattr(auth, "identity", lambda _req: fake_ident)
+    active_ident: dict[str, Any] = {
+        "sub": "user-1",
+        "label": "Alice",
+        "claims": {"person_id": "alice"},
+        "groups": ["mcp-wodup"],
+    }
+    monkeypatch.setattr(auth, "identity", lambda _req: active_ident)
     monkeypatch.setattr(auth, "require_fresh", lambda _req, **_kw: None)
-    created_contexts: list[Any] = []
-
-    def _fake_create(owner: str, **kwargs: Any) -> Any:
-        created_contexts.append((owner, kwargs.get("context")))
-        return SimpleNamespace(url="/connect/fake-token")
-
-    monkeypatch.setattr(conns.relay, "create", _fake_create)
 
     token = "c" * 40
     app = build_http_app(settings, accounts=accounts, connections=conns, env={"MCP_BEARER_TOKEN": token})
@@ -207,20 +203,44 @@ def test_connections_signed_in_index_start_and_disconnect(tmp_path: Path, monkey
         assert "Connect WodUp" in page.text
         assert "Disconnect" not in page.text
 
-        # POST /connections/start creates a relay link with attempt context and redirects 303.
+        # POST /connections/start creates a REAL Relay link and redirects 303 to /connect/<id>.
         started = client.post(
             "/connections/start",
             headers={"Origin": "https://wodup.connect.example.com"},
         )
         assert started.status_code == 303
-        assert started.headers["location"] == "/connect/fake-token"
-        assert len(created_contexts) == 1
-        owner, ctx = created_contexts[0]
-        assert owner == "alice"
-        assert ctx.target
+        link_url = started.headers["location"]
+        assert "/connect/" in link_url
+        link_path = "/connect/" + link_url.split("/connect/", 1)[1]
 
-        # Complete sign-in with matching attempt -> Connected page renders with Disconnect button.
-        msg = conns.on_signed_in(SimpleNamespace(context=ctx), {"user_agent": "UA", "cookies": SAMPLE_COOKIE})
+        # Owner GET /connect/<id> MUST pass strict `decision is True` authorization (200 OK).
+        connect_page = client.get(link_path)
+        assert connect_page.status_code == 200
+        assert "This sign-in request is unavailable" not in connect_page.text
+        assert "wodup" in connect_page.text.lower()
+
+        # Another signed-in person MUST be refused (404 unavailable).
+        active_ident = {
+            "sub": "user-2",
+            "label": "Bob",
+            "claims": {"person_id": "bob"},
+            "groups": ["mcp-wodup"],
+        }
+        other_page = client.get(link_path)
+        assert other_page.status_code == 404
+        assert "unavailable" in other_page.text.lower()
+
+        # Restore Alice and complete sign-in with the real link's attempt context.
+        active_ident = {
+            "sub": "user-1",
+            "label": "Alice",
+            "claims": {"person_id": "alice"},
+            "groups": ["mcp-wodup"],
+        }
+        link_id = link_path.rsplit("/", 1)[-1]
+        real_link = conns.relay.find(link_id, "127.0.0.1")
+        assert not isinstance(real_link, str)
+        msg = conns.on_signed_in(real_link, {"user_agent": "UA", "cookies": SAMPLE_COOKIE})
         assert "connected" in msg.lower()
         connected_page = client.get("/connections/")
         assert connected_page.status_code == 200

@@ -110,14 +110,12 @@ class Connections:
     def _identity(self, ident: dict[str, Any]) -> Identity:
         return Identity(self.auth.config.issuer, str(ident.get("sub") or ""))
 
-    def authorize(self, connection: Any, link: Any, _action: str) -> Any:
+    def authorize(self, connection: Any, link: Any, _action: str) -> bool:
         ident = self.auth.identity(connection)
         if not isinstance(ident, dict):
-            return None
+            return False
         owner = getattr(getattr(link, "context", None), "owner", "")
-        if not owner or owner != self._person_id(ident):
-            return None
-        return ident
+        return bool(owner and owner == self._person_id(ident))
 
     def on_signed_in(self, link: Any, session_payload: dict[str, Any]) -> str:
         ctx = getattr(link, "context", None)
