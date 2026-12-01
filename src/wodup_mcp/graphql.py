@@ -22,6 +22,7 @@ query CurrentUserProfile {
     username
     timeZone
     timeZoneAbbreviation
+    unitDefaults
     prCount
     resultsCount
     subscribedGyms {
@@ -370,6 +371,84 @@ query MovementHistory($movementId: ID!) {
 }
 """
 
+RESULT_DETAIL_QUERY = """\
+query ResultDetail($id: ID!) {
+  result(id: $id) {
+    id
+    type
+    status
+    scaling
+    visibility
+    isAlternating
+    prefix
+    perceivedExertion
+    feeling
+    doneOn
+    doneAt
+    timeZone
+    wodId
+    wodComponentId
+    workoutId
+    gymId
+    userId
+    notes
+    details
+  }
+}
+"""
+
+CREATE_STRENGTH_RESULT_MUTATION = """\
+mutation CreateStrengthResult($input: CreateResultInput!) {
+  createResult(input: $input) {
+    result {
+      id
+      type
+      wodId
+      wodComponentId
+      workoutId
+      doneOn
+      doneAt
+      scaling
+      status
+      prefix
+      perceivedExertion
+      visibility
+      notes
+      description
+      pr
+      score
+      details
+    }
+  }
+}
+"""
+
+UPDATE_STRENGTH_RESULT_MUTATION = """\
+mutation UpdateStrengthResult($input: UpdateResultInput!) {
+  updateResult(input: $input) {
+    result {
+      id
+      type
+      wodId
+      wodComponentId
+      workoutId
+      doneOn
+      doneAt
+      scaling
+      status
+      prefix
+      perceivedExertion
+      visibility
+      notes
+      description
+      pr
+      score
+      details
+    }
+  }
+}
+"""
+
 OPERATIONS: dict[str, str] = {
     "CurrentUserProfile": CURRENT_USER_QUERY,
     "TimelineRange": TIMELINE_QUERY,
@@ -378,6 +457,12 @@ OPERATIONS: dict[str, str] = {
     "AthletePrsAndStats": PRS_AND_STATS_QUERY,
     "SearchMovements": SEARCH_MOVEMENTS_QUERY,
     "MovementHistory": MOVEMENT_HISTORY_QUERY,
+    "ResultDetail": RESULT_DETAIL_QUERY,
+}
+
+WRITE_OPERATIONS: dict[str, str] = {
+    "CreateStrengthResult": CREATE_STRENGTH_RESULT_MUTATION,
+    "UpdateStrengthResult": UPDATE_STRENGTH_RESULT_MUTATION,
 }
 
 

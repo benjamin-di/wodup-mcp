@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from .errors import WodupError
-from .graphql import OPERATIONS
+from .graphql import OPERATIONS, WRITE_OPERATIONS
 from .session import DEFAULT_UA, LocalSession
 from .state import StateStore
 
@@ -186,6 +186,113 @@ class WodupGraphQLClient:
 
         self._state.session_proven()
         return data
+
+    def execute_mutation(self, operation_name: str, variables: dict[str, Any]) -> dict[str, Any]:
+        """Execute a named R2 write mutation from ``WRITE_OPERATIONS`` with no-replay error semantics.
+
+        Network/timeout/5xx failures after submission raise ``outcome_unknown`` (never retryable),
+        and GraphQL validation errors raise ``rejected`` (never ``schema_changed``).
+        """
+        if operation_name not in WRITE_OPERATIONS:
+            raise WodupError("internal_error", log_detail=f"unknown GraphQL mutation: {operation_name}")
+        query = WRITE_OPERATIONS[operation_name]
+        if not query.lstrip().lower().startswith("mutation"):
+            raise WodupError("internal_error", log_detail=f"operation {operation_name} is not a mutation")
+
+        self._state.check_pause()
+        if self._shared is not None:
+            self._shared.check_pause()
+
+        headers, cookies = self._headers_and_cookies()
+
+        self._state.take()
+        if self._shared is not None:
+            self._shared.take()
+
+        self._wait_pace()
+
+        url = f"{GRAPHQL_URL}?op={operation_name}"
+        check_target(url)
+
+        body: dict[str, Any] = {"operationName": operation_name, "query": query, "variables": variables}
+
+        try:
+            with httpx.Client(
+                cookies=cookies,
+                follow_redirects=False,
+                timeout=REQUEST_TIMEOUT,
+                transport=self._transport,
+            ) as client:
+                response = client.post(url, headers=headers, json=body)
+        except httpx.TimeoutException as exc:
+            raise WodupError("outcome_unknown", log_detail=f"mutation timeout on {operation_name}") from exc
+        except httpx.HTTPError as exc:
+            raise WodupError("outcome_unknown", log_detail=f"mutation http error: {type(exc).__name__}") from exc
+
+        if 300 <= response.status_code < 400:
+            raise WodupError("outcome_unknown", log_detail=f"mutation refused redirect {response.status_code}")
+
+        if response.status_code == 401:
+            raise WodupError("session_expired", log_detail="HTTP 401 on mutation")
+
+        if response.status_code in (403, 429):
+            retry_after = _parse_retry_after(response.headers.get("Retry-After"))
+            seconds = self._state.pause(f"http_{response.status_code}", retry_after=retry_after)
+            if self._shared is not None:
+                self._shared.pause(f"http_{response.status_code}", retry_after=retry_after)
+            raise WodupError(
+                "rate_limited",
+                log_detail=f"HTTP {response.status_code} on mutation",
+                retry_after_seconds=seconds,
+            )
+
+        if response.status_code == 408 or response.status_code >= 500:
+            if response.status_code >= 500:
+                self._state.pause(f"http_{response.status_code}")
+                if self._shared is not None:
+                    self._shared.pause(f"http_{response.status_code}")
+            raise WodupError("outcome_unknown", log_detail=f"HTTP {response.status_code} on mutation")
+
+        if response.status_code != 200:
+            raise WodupError("rejected", log_detail=f"HTTP {response.status_code} on mutation")
+
+        if len(response.content) > MAX_RESPONSE_BYTES:
+            raise WodupError("outcome_unknown", log_detail="mutation response exceeded size limit")
+
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise WodupError("outcome_unknown", log_detail="non-JSON mutation response") from exc
+
+        if not isinstance(payload, dict):
+            raise WodupError("outcome_unknown", log_detail="mutation payload is not an object")
+
+        errors = payload.get("errors")
+        data = payload.get("data")
+        if isinstance(errors, list) and errors:
+            if _looks_unauthenticated(errors):
+                raise WodupError("session_expired", log_detail="GraphQL unauthenticated mutation error")
+            has_non_null_data = isinstance(data, dict) and any(v is not None for v in data.values())
+            if has_non_null_data or _looks_uncertain(errors):
+                raise WodupError("outcome_unknown", log_detail=f"uncertain GraphQL mutation errors ({len(errors)})")
+            raise WodupError("rejected", log_detail=f"GraphQL mutation validation errors ({len(errors)})")
+
+        if not isinstance(data, dict):
+            raise WodupError("outcome_unknown", log_detail="mutation response missing data object")
+
+        self._state.session_proven()
+        return data
+
+
+def _looks_uncertain(errors: list[Any]) -> bool:
+    for err in errors:
+        if not isinstance(err, dict):
+            continue
+        msg = str(err.get("message") or "").lower()
+        code = str((err.get("extensions") or {}).get("code") or "").lower()
+        if any(tok in msg or tok in code for tok in ("timeout", "internal", "unavailable", "deadlock", "connection")):
+            return True
+    return False
 
 
 def _parse_retry_after(raw: str | None) -> int | None:

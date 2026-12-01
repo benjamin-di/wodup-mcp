@@ -11,6 +11,7 @@ import json
 import os
 import threading
 import time
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -37,6 +38,7 @@ class SessionData:
     saved_at: float
     provider_user_id: str | None = None
     account_hint: str | None = None
+    session_id: str = ""
 
 
 def validate_cookies(cookies: Any) -> list[dict[str, Any]]:
@@ -145,6 +147,7 @@ class LocalSession:
             saved_at = float(data.get("saved_at") or 0.0)
             uid = str(data["provider_user_id"]) if data.get("provider_user_id") else None
             hint = str(data["account_hint"]) if data.get("account_hint") else None
+            sid = str(data.get("session_id") or f"legacy:{gen}:{saved_at}")
             self._cached = SessionData(
                 generation=gen,
                 user_agent=ua,
@@ -152,6 +155,7 @@ class LocalSession:
                 saved_at=saved_at,
                 provider_user_id=uid,
                 account_hint=hint,
+                session_id=sid,
             )
             self._file_key = fk
             return self._cached
@@ -176,6 +180,7 @@ class LocalSession:
             gen = (existing.generation + 1) if existing else 1
             payload: dict[str, Any] = {
                 "generation": gen,
+                "session_id": uuid.uuid4().hex,
                 "user_agent": (user_agent or DEFAULT_UA).strip(),
                 "cookies": valid,
                 "saved_at": time.time(),
@@ -196,6 +201,7 @@ class LocalSession:
                 saved_at=payload["saved_at"],
                 provider_user_id=provider_user_id,
                 account_hint=account_hint,
+                session_id=payload["session_id"],
             )
             return gen
 

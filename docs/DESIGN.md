@@ -33,7 +33,9 @@ be adopted cleanly once WodUp adds results/WOD endpoints.
 
 ## Tool classification
 
-All v1 tools are **R0 read-only** (no writes, no mutations, no `ask` prompts):
+Read tools are **R0 read-only**; `v0.2.0` adds two-step **R2** Strength WOD logging
+(off by default via `WODUP_WRITES_ENABLED=1`, with daily UTC cap `WODUP_DAILY_WRITE_CAP=20`
+and operator kill-switch `wodup-mcp freeze` / `unfreeze`):
 
 | Tool | Class | Notes |
 |---|---|---|
@@ -44,6 +46,8 @@ All v1 tools are **R0 read-only** (no writes, no mutations, no `ask` prompts):
 | `wodup_get_workout` | R0 read | Single WOD detail by id |
 | `wodup_get_prs` | R0 read | Native server-side PR/load/movement stats; optional movement filter |
 | `wodup_get_movement_history` | R0 read | Search movement by name + chronological logged results |
+| `wodup_prepare_wod_log` | R0 read | Validates Strength WOD components/sets, checks existing results & prior bests, mints 10m single-use `confirm_token` |
+| `wodup_commit_wod_log` | R2 write | Durable per-person write ledger + append-only `write-audit.jsonl`, TOCTOU live re-check, full-merge update, replay idempotency |
 
 ## Key decisions
 

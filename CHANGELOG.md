@@ -2,6 +2,28 @@
 
 All notable changes to `wodup-mcp` are documented here.
 
+## [0.2.0] - 2026-12-02
+
+### Added
+- R2 Strength WOD logging via two-step `wodup_prepare_wod_log` -> single-use
+  10-minute `confirm_token` -> `wodup_commit_wod_log` (`CreateStrengthResult` /
+  `UpdateStrengthResult`).
+- Off by default (`WODUP_WRITES_ENABLED=1`), daily UTC write cap
+  (`WODUP_DAILY_WRITE_CAP=20`), and operator kill-switch CLI
+  (`wodup-mcp freeze` / `wodup-mcp unfreeze`).
+- Durable per-person write ledger (`write-ledger.json`) with fail-closed corrupt
+  handling, crash-recovery fencing (`outcome_unknown` receipt on abandoned
+  `in_progress` holds), replay idempotency, TOCTOU live re-checks, full-merge
+  `updateResult` preservation of untouched fields, and append-only audit log
+  (`write-audit.jsonl`).
+
+## [0.1.8] - 2026-12-01
+
+### Fixed
+- Self-contained `ToolResult.content` JSON payloads, canonical movement history
+  resolution, WOD write metadata fields, Connections OIDC badge tone, and
+  Relay `authorize` strict boolean return.
+
 ## [0.1.1] - 2026-12-01
 
 ### Fixed

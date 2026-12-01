@@ -53,10 +53,16 @@ class Settings:
     trusted_subject_header: str | None = None
     trusted_issuers: tuple[str, ...] = ()
     allowed_hosts: tuple[str, ...] = ()
+    writes_enabled: bool = False
+    daily_write_cap: int = 20
 
     @property
     def base_url(self) -> str:
         return BASE_URL
+
+    @property
+    def freeze_path(self) -> Path:
+        return self.state_dir / "writes.frozen"
 
     @property
     def subject_mode(self) -> bool:
@@ -119,6 +125,8 @@ class Settings:
             trusted_subject_header=(env.get("WODUP_TRUSTED_SUBJECT_HEADER") or "").strip().lower() or None,
             trusted_issuers=_csv(env, "WODUP_TRUSTED_ISSUERS", strip_slash=True),
             allowed_hosts=_csv(env, "WODUP_ALLOWED_HOSTS"),
+            writes_enabled=(env.get("WODUP_WRITES_ENABLED") or "").strip().lower() in {"1", "true", "yes"},
+            daily_write_cap=_int(env, "WODUP_DAILY_WRITE_CAP", 20, 0, 200),
         )
 
 

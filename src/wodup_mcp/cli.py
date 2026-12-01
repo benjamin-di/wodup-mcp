@@ -36,7 +36,7 @@ def main(argv: list[str] | None = None) -> int:
 def command(argv: list[str] | None = None) -> int:
     parser = SafeParser(
         prog="wodup-mcp",
-        description="Read-only MCP server for WodUp workout history, schedules, and PRs.",
+        description="MCP server for WodUp workout history, schedules, PRs, and R2 Strength WOD logging.",
     )
     parser.add_argument("--version", action="version", version=f"wodup-mcp {__version__}")
     commands = parser.add_subparsers(dest="command")
@@ -54,6 +54,8 @@ def command(argv: list[str] | None = None) -> int:
     )
     commands.add_parser("logout", help="delete the saved session and browser profile")
     commands.add_parser("status", help="show saved session and today's UTC budget")
+    commands.add_parser("freeze", help="immediately disable all WodUp writes until unfrozen")
+    commands.add_parser("unfreeze", help="re-enable WodUp writes (when WODUP_WRITES_ENABLED=1)")
 
     health = commands.add_parser("health", help="check the HTTP server's /health")
     health.add_argument("--url", default="http://127.0.0.1:8000/health")
@@ -75,6 +77,10 @@ def command(argv: list[str] | None = None) -> int:
         return _logout(settings)
     if options.command == "status":
         return _status(settings)
+    if options.command == "freeze":
+        return _freeze(settings)
+    if options.command == "unfreeze":
+        return _unfreeze(settings)
 
     from .auth import AuthConfigError
     from .server import serve_http, serve_stdio
@@ -154,4 +160,19 @@ def _status(settings: Settings) -> int:
 
     svc = Accounts(settings).for_person("default")
     print(json.dumps(svc.status(check=False), indent=2))
+    return 0
+
+
+def _freeze(settings: Settings) -> int:
+    from .fsio import atomic_write_bytes
+
+    settings.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    atomic_write_bytes(settings.freeze_path, b"frozen\n")
+    print(f"WodUp writes frozen ({settings.freeze_path}).")
+    return 0
+
+
+def _unfreeze(settings: Settings) -> int:
+    settings.freeze_path.unlink(missing_ok=True)
+    print("WodUp writes unfrozen.")
     return 0

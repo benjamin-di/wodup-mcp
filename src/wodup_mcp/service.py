@@ -19,6 +19,7 @@ from account_connections.people import Identity, People
 from .config import Settings
 from .errors import WodupError, invalid
 from .graphql import (
+    clean_text,
     normalize_movement_history,
     normalize_profile,
     normalize_prs,
@@ -29,6 +30,22 @@ from .graphql import (
 from .session import LocalSession
 from .site import WodupGraphQLClient
 from .state import StateStore, iso
+from .writes import (
+    DEFAULT_VISIBILITY,
+    MAX_ENTRIES_PER_LOG,
+    VALID_SCALING,
+    VALID_VISIBILITY,
+    WriteLedger,
+    _component_movement_id,
+    _payload_hash,
+    _resolve_component,
+    _utc_now_iso,
+    _validate_sets,
+    build_update_patch,
+    format_preview_text,
+    prior_loads_by_movement,
+    wod_preview_url,
+)
 
 NAMESPACE = "wodup"
 PERSON_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
@@ -40,6 +57,7 @@ MAX_LIMIT = 100
 
 class WodupBackend(Protocol):
     def execute(self, operation_name: str, variables: dict[str, Any] | None = None) -> dict[str, Any]: ...
+    def execute_mutation(self, operation_name: str, variables: dict[str, Any]) -> dict[str, Any]: ...
 
 
 def check_person_id(person_id: str) -> str:
@@ -101,6 +119,10 @@ class WodupService:
         backend: WodupBackend | None = None,
         public_url: str | None = None,
         is_disconnected: Any | None = None,
+        writes_enabled: bool = False,
+        daily_write_cap: int = 20,
+        freeze_path: Path | None = None,
+        person_dir: Path | None = None,
     ) -> None:
         self.person_id = person_id
         self.session = session
@@ -108,7 +130,16 @@ class WodupService:
         self.shared_state = shared_state
         self.public_url = public_url
         self._is_disconnected = is_disconnected
+        self._writes_enabled = writes_enabled
+        self._freeze_path = freeze_path
+        self._write_ledger = WriteLedger(person_dir or state.path.parent, daily_cap=daily_write_cap)
         self._backend: WodupBackend = backend or WodupGraphQLClient(session, state, shared_state=shared_state)
+
+    def _check_writes_allowed(self) -> None:
+        if not self._writes_enabled:
+            raise WodupError("write_disabled", log_detail="WODUP_WRITES_ENABLED is false")
+        if self._freeze_path is not None and self._freeze_path.exists():
+            raise WodupError("write_disabled", log_detail="writes.frozen is present")
 
     def _check_connected(self) -> None:
         if self._is_disconnected is not None and self._is_disconnected():
@@ -372,6 +403,451 @@ class WodupService:
             self.state.fail("wodup_get_movement_history", exc.code)
             raise
 
+    def prepare_wod_log(
+        self,
+        *,
+        wod_id: str,
+        entries: list[dict[str, Any]],
+        done_on: str | None = None,
+        visibility: str | None = None,
+    ) -> dict[str, Any]:
+        """Validate and prepare a Strength WOD log, returning a preview and 10-minute single-use confirm_token."""
+        self._check_connected()
+        self._check_writes_allowed()
+        sess = self.session.load()
+        if sess is None:
+            raise WodupError("not_signed_in")
+        wid = wod_id.strip()
+        if not WOD_ID_RE.fullmatch(wid):
+            raise invalid("wod_id must be an alphanumeric WodUp WOD identifier")
+        if not isinstance(entries, list) or not 1 <= len(entries) <= MAX_ENTRIES_PER_LOG:
+            raise invalid(f"entries must contain 1 to {MAX_ENTRIES_PER_LOG} component log entries")
+        explicit_visibility = visibility.strip().upper() if visibility is not None else None
+        if explicit_visibility is not None and explicit_visibility not in VALID_VISIBILITY:
+            raise invalid(f"visibility must be one of {sorted(VALID_VISIBILITY)}")
+        vis = explicit_visibility or DEFAULT_VISIBILITY
+        if done_on is not None:
+            done_on = _parse_iso_date(done_on, "done_on").isoformat()
+
+        try:
+            wod_data = self._backend.execute("WodDetail", {"id": wid})
+            wod = wod_data.get("wod")
+            if not isinstance(wod, dict):
+                raise WodupError("not_found")
+            if wod.get("currentUserCanLog") is False:
+                raise WodupError("rejected", detail="WodUp reports currentUserCanLog=false for this WOD")
+
+            prof_data = self._backend.execute("CurrentUserProfile")
+            user = prof_data.get("currentUser")
+            if not isinstance(user, dict) or not user.get("id"):
+                raise WodupError("schema_changed", log_detail="missing currentUser.id")
+            user_id = str(user["id"])
+            if sess.provider_user_id and str(sess.provider_user_id) != user_id:
+                raise WodupError("session_expired", log_detail="currentUser.id mismatch against pinned session")
+            raw_gym = wod.get("gym")
+            gym: dict[str, Any] = raw_gym if isinstance(raw_gym, dict) else {}
+            tz = str(user.get("timeZone") or gym.get("timeZone") or "UTC")
+            raw_units = user.get("unitDefaults")
+            unit_defaults: dict[str, Any] = raw_units if isinstance(raw_units, dict) else {}
+            default_unit = str(unit_defaults.get("load") or "kg").strip().lower()
+            if default_unit not in {"kg", "lb"}:
+                default_unit = "kg"
+
+            prior_loads: dict[int, dict[str, Any]] = {}
+            try:
+                prs_data = self._backend.execute("AthletePrsAndStats", {"duration": 3650})
+                prior_loads = prior_loads_by_movement(prs_data)
+            except WodupError:
+                prior_loads = {}
+
+            components = [c for c in (wod.get("wodComponents") or []) if isinstance(c, dict)]
+            existing_results = [r for r in (wod.get("results") or []) if isinstance(r, dict)]
+            existing_by_comp: dict[str, list[dict[str, Any]]] = {}
+            for r in existing_results:
+                cid = str(r.get("wodComponentId") or "")
+                if cid:
+                    existing_by_comp.setdefault(cid, []).append(r)
+
+            effective_done_on = done_on or str(wod.get("occursOn") or "") or date.today().isoformat()
+            done_at = _utc_now_iso()
+            prepared_entries: list[dict[str, Any]] = []
+            preview_items: list[dict[str, Any]] = []
+            seen_comp_ids: set[str] = set()
+
+            for idx, raw_entry in enumerate(entries, 1):
+                if not isinstance(raw_entry, dict):
+                    raise invalid(f"entries[{idx}] must be an object")
+                selector = str(raw_entry.get("component") or "").strip()
+                comp = _resolve_component(components, selector)
+                comp_id = str(comp.get("id") or "")
+                comp_prefix = clean_text(comp.get("prefix"), max_len=32)
+                if comp_id in seen_comp_ids:
+                    raise invalid(f"Duplicate entry for component {comp_prefix or comp_id}")
+                seen_comp_ids.add(comp_id)
+
+                raw_workout = comp.get("workout")
+                workout: dict[str, Any] = raw_workout if isinstance(raw_workout, dict) else {}
+                wtype = clean_text(workout.get("type"), max_len=64) or ""
+                if wtype != "Strength":
+                    raise invalid(
+                        f"Component {comp_prefix or comp_id} has workout_type '{wtype or 'unknown'}'; "
+                        "only Strength components are supported for MCP logging"
+                    )
+                movement_id, movement_name = _component_movement_id(comp)
+                sets = _validate_sets(raw_entry.get("sets"), default_unit=default_unit, movement_id=movement_id)
+
+                raw_scaling = raw_entry.get("scaling")
+                explicit_scaling: str | None = None
+                if raw_scaling is not None:
+                    explicit_scaling = str(raw_scaling).strip().lower()
+                    if explicit_scaling not in VALID_SCALING:
+                        raise invalid(f"entries[{idx}].scaling must be 'rx' or 'scaled'")
+                scaling = explicit_scaling or "rx"
+
+                rpe = raw_entry.get("rpe")
+                if rpe is not None and (isinstance(rpe, bool) or not isinstance(rpe, int) or not 0 <= rpe <= 10):
+                    raise invalid(f"entries[{idx}].rpe must be an integer between 0 and 10")
+                notes = raw_entry.get("notes")
+                if notes is not None and (not isinstance(notes, str) or len(notes) > 2000):
+                    raise invalid(f"entries[{idx}].notes must be a string up to 2000 characters")
+
+                existing_id_raw = raw_entry.get("existing_result_id")
+                existing_id = str(existing_id_raw).strip() if existing_id_raw is not None else None
+                comp_existing = existing_by_comp.get(comp_id, [])
+                if existing_id:
+                    matched = [r for r in comp_existing if str(r.get("id") or "") == existing_id]
+                    if not matched:
+                        comp_label = comp_prefix or comp_id
+                        raise invalid(f"existing_result_id '{existing_id}' was not found on component {comp_label}")
+                    action = "update"
+                elif comp_existing:
+                    ids = ", ".join(str(r.get("id") or "") for r in comp_existing)
+                    raise invalid(
+                        f"Component {comp_prefix or comp_id} already has logged result(s) ({ids}); "
+                        "pass existing_result_id explicitly to update instead of duplicating"
+                    )
+                else:
+                    action = "create"
+
+                explicit_overrides: dict[str, Any] = {}
+                if explicit_visibility is not None:
+                    explicit_overrides["visibility"] = explicit_visibility
+                if explicit_scaling is not None:
+                    explicit_overrides["scaling"] = explicit_scaling
+                if done_on is not None:
+                    explicit_overrides["doneOn"] = done_on
+                if rpe is not None:
+                    explicit_overrides["perceivedExertion"] = rpe
+                if notes is not None:
+                    explicit_overrides["notes"] = notes
+
+                result_input: dict[str, Any] = {
+                    "details": {"rest": {"type": "as_needed"}, "sets": sets},
+                    "doneAt": done_at,
+                    "doneOn": effective_done_on,
+                    "scaling": scaling,
+                    "status": "completed",
+                    "timeZone": tz,
+                    "type": "StrengthResult",
+                    "userId": user_id,
+                    "visibility": vis,
+                    "wodId": wid,
+                    "wodComponentId": comp_id,
+                }
+                if workout.get("id"):
+                    result_input["workoutId"] = str(workout["id"])
+                if gym.get("id"):
+                    result_input["gymId"] = str(gym["id"])
+                if comp_prefix:
+                    result_input["prefix"] = comp_prefix
+                if rpe is not None:
+                    result_input["perceivedExertion"] = rpe
+                if notes is not None:
+                    result_input["notes"] = notes
+
+                prepared_entries.append(
+                    {
+                        "action": action,
+                        "wod_component_id": comp_id,
+                        "prefix": comp_prefix,
+                        "movement_id": movement_id,
+                        "movement_name": movement_name,
+                        "existing_result_id": existing_id,
+                        "explicit_overrides": explicit_overrides,
+                        "result_input": result_input,
+                    }
+                )
+                preview_items.append(
+                    {
+                        "action": action,
+                        "wod_component_id": comp_id,
+                        "prefix": comp_prefix,
+                        "movement_id": movement_id,
+                        "movement_name": movement_name,
+                        "existing_result_id": existing_id,
+                        "sets": sets,
+                        "scaling": explicit_scaling if action == "update" else scaling,
+                        "rpe": rpe,
+                        "notes": notes,
+                        "prior_best": prior_loads.get(movement_id),
+                    }
+                )
+
+            wod_name = clean_text(wod.get("name"), max_len=160) or wid
+            preview_vis = explicit_visibility or (
+                "existing (preserved on update)" if all(e["action"] == "update" for e in prepared_entries) else vis
+            )
+            preview = {
+                "wod_id": wid,
+                "wod_name": wod_name,
+                "url": wod_preview_url(wid),
+                "done_on": effective_done_on,
+                "visibility": preview_vis,
+                "items": preview_items,
+            }
+            used_today, cap = self._write_ledger.remaining_cap()
+            token, expires_at = self._write_ledger.store_prepared(
+                person_id=self.person_id,
+                session_id=sess.session_id,
+                session_generation=sess.generation,
+                provider_user_id=user_id,
+                wod_id=wid,
+                payload_hash=_payload_hash(wid, prepared_entries),
+                preview=preview,
+                prepared_entries=prepared_entries,
+            )
+            self.state.succeed("wodup_prepare_wod_log")
+            return {
+                "confirm_token": token,
+                "expires_at": expires_at,
+                "writes_today": used_today,
+                "daily_write_cap": cap,
+                "preview": preview,
+                "summary": format_preview_text(wod_name, wid, effective_done_on, preview_vis, preview_items),
+            }
+        except WodupError as exc:
+            self.state.fail("wodup_prepare_wod_log", exc.code)
+            raise
+
+    def commit_wod_log(self, *, confirm_token: str) -> dict[str, Any]:
+        """Commit a previously prepared Strength WOD log using its 10-minute single-use confirm_token."""
+        self._check_connected()
+        self._check_writes_allowed()
+        sess = self.session.load()
+        if sess is None:
+            raise WodupError("not_signed_in")
+        tok = confirm_token.strip()
+        if not tok:
+            raise invalid("confirm_token is required")
+
+        mode, rec = self._write_ledger.claim_for_commit(
+            token=tok,
+            person_id=self.person_id,
+            session_id=sess.session_id,
+            session_generation=sess.generation,
+            provider_user_id=sess.provider_user_id,
+        )
+        if mode == "replay":
+            return {**rec, "replayed": True}
+
+        wod_id = str(rec["wod_id"])
+        entries = list(rec.get("entries") or [])
+        outcomes: list[dict[str, Any]] = []
+        breaker_tripped = False
+
+        try:
+            # Live TOCTOU re-check for any create entries before submitting mutations (fail closed).
+            has_creates = any(str(e.get("action") or "") == "create" for e in entries)
+            live_existing_by_comp: dict[str, list[str]] = {}
+            live_can_log = True
+            live_wod_error: WodupError | None = None
+            if has_creates:
+                try:
+                    live_wod_data = self._backend.execute("WodDetail", {"id": wod_id})
+                    live_wod = live_wod_data.get("wod")
+                    if not isinstance(live_wod, dict):
+                        live_wod_error = WodupError("not_found", log_detail="WodDetail returned null wod during commit")
+                    else:
+                        if live_wod.get("currentUserCanLog") is False:
+                            live_can_log = False
+                        for r in live_wod.get("results") or []:
+                            if isinstance(r, dict) and r.get("wodComponentId"):
+                                live_existing_by_comp.setdefault(str(r["wodComponentId"]), []).append(
+                                    str(r.get("id") or "")
+                                )
+                except WodupError as exc:
+                    live_wod_error = exc
+                    if exc.code == "rate_limited":
+                        breaker_tripped = True
+
+            for entry in entries:
+                action = str(entry["action"])
+                comp_id = str(entry["wod_component_id"])
+                prefix = clean_text(entry.get("prefix"), max_len=32)
+                if breaker_tripped:
+                    outcome: dict[str, Any] = {
+                        "wod_component_id": comp_id,
+                        "prefix": prefix,
+                        "action": action,
+                        "status": "skipped_after_breaker",
+                    }
+                    outcomes.append(outcome)
+                    self._write_ledger.record_entry_progress(token=tok, outcome=outcome)
+                    continue
+                try:
+                    # Re-check disconnect barrier and operator freeze before every mutation in a batch.
+                    self._check_connected()
+                    self._check_writes_allowed()
+
+                    if action == "update":
+                        existing_id = str(entry["existing_result_id"])
+                        detail_data = self._backend.execute("ResultDetail", {"id": existing_id})
+                        existing_obj = detail_data.get("result")
+                        if not isinstance(existing_obj, dict):
+                            raise WodupError("not_found", log_detail=f"ResultDetail missing for {existing_id}")
+                        expected_uid = str(entry["result_input"]["userId"])
+                        if str(existing_obj.get("userId") or "") != expected_uid:
+                            raise WodupError("rejected", detail="existing_result_id does not belong to current user")
+                        if str(existing_obj.get("type") or "") != "StrengthResult":
+                            raise WodupError("rejected", detail="existing_result_id is not a StrengthResult")
+                        if (
+                            str(existing_obj.get("wodId") or "") != wod_id
+                            or str(existing_obj.get("wodComponentId") or "") != comp_id
+                        ):
+                            raise WodupError(
+                                "rejected", detail="existing_result_id does not match target WOD component"
+                            )
+                        patch = build_update_patch(existing_obj, entry)
+                        resp = self._backend.execute_mutation(
+                            "UpdateStrengthResult",
+                            {"input": {"resultId": existing_id, "patch": patch}},
+                        )
+                        raw_upd = resp.get("updateResult")
+                        res_obj = raw_upd.get("result") if isinstance(raw_upd, dict) else None
+                        if not isinstance(res_obj, dict) or not res_obj.get("id"):
+                            raise WodupError("outcome_unknown", log_detail="updateResult returned null/missing result")
+                        outcome = {
+                            "wod_component_id": comp_id,
+                            "prefix": prefix,
+                            "action": "update",
+                            "status": "updated",
+                            "result_id": str(res_obj["id"]),
+                            "pr": bool(res_obj.get("pr")) if isinstance(res_obj.get("pr"), bool) else None,
+                            "description": clean_text(res_obj.get("description"), max_len=300),
+                        }
+                    else:
+                        if live_wod_error is not None:
+                            raise live_wod_error
+                        if not live_can_log:
+                            raise WodupError("rejected", detail="WodUp reports currentUserCanLog=false for this WOD")
+                        if live_existing_by_comp.get(comp_id):
+                            ids = ", ".join(live_existing_by_comp[comp_id])
+                            raise WodupError(
+                                "rejected",
+                                detail=(
+                                    f"Component {prefix or comp_id} already has logged result(s) ({ids}) since prepare"
+                                ),
+                            )
+                        resp = self._backend.execute_mutation(
+                            "CreateStrengthResult",
+                            {"input": {"result": entry["result_input"]}},
+                        )
+                        raw_crt = resp.get("createResult")
+                        res_obj = raw_crt.get("result") if isinstance(raw_crt, dict) else None
+                        if not isinstance(res_obj, dict) or not res_obj.get("id"):
+                            raise WodupError("outcome_unknown", log_detail="createResult returned null/missing result")
+                        outcome = {
+                            "wod_component_id": comp_id,
+                            "prefix": prefix,
+                            "action": "create",
+                            "status": "created",
+                            "result_id": str(res_obj["id"]),
+                            "pr": bool(res_obj.get("pr")) if isinstance(res_obj.get("pr"), bool) else None,
+                            "description": clean_text(res_obj.get("description"), max_len=300),
+                        }
+                except WodupError as exc:
+                    if exc.code == "rate_limited":
+                        breaker_tripped = True
+                    outcome = {
+                        "wod_component_id": comp_id,
+                        "prefix": prefix,
+                        "action": action,
+                        "status": "outcome_unknown" if exc.code == "outcome_unknown" else "failed",
+                        "error": exc.payload(),
+                    }
+                outcomes.append(outcome)
+                self._write_ledger.record_entry_progress(token=tok, outcome=outcome)
+        except BaseException:
+            # Finalize any remaining entries as outcome_unknown so the token never wedges in_progress.
+            done_cids = {str(o.get("wod_component_id") or "") for o in outcomes}
+            for entry in entries:
+                cid = str(entry["wod_component_id"])
+                if cid not in done_cids:
+                    outcomes.append(
+                        {
+                            "wod_component_id": cid,
+                            "prefix": clean_text(entry.get("prefix"), max_len=32),
+                            "action": str(entry["action"]),
+                            "status": "outcome_unknown",
+                            "error": WodupError("outcome_unknown").payload(),
+                        }
+                    )
+            crash_receipt: dict[str, Any] = {
+                "wod_id": wod_id,
+                "url": wod_preview_url(wod_id),
+                "replayed": False,
+                "committed_count": sum(1 for o in outcomes if o["status"] in {"created", "updated"}),
+                "failed_count": sum(1 for o in outcomes if o["status"] not in {"created", "updated"}),
+                "verified_result_ids": [],
+                "outcomes": outcomes,
+            }
+            self._write_ledger.finish_commit(token=tok, receipt=crash_receipt)
+            self._write_ledger.append_audit({"event": "commit_aborted", "wod_id": wod_id, "outcomes": outcomes})
+            raise
+
+        # Best-effort read-back verification against WodDetail.
+        verified_ids: list[str] = []
+        if not breaker_tripped:
+            try:
+                rb = self._backend.execute("WodDetail", {"id": wod_id})
+                raw_rb_wod = rb.get("wod")
+                rb_wod: dict[str, Any] = raw_rb_wod if isinstance(raw_rb_wod, dict) else {}
+                rb_ids = {str(r.get("id") or "") for r in (rb_wod.get("results") or []) if isinstance(r, dict)}
+                verified_ids = [
+                    str(o["result_id"]) for o in outcomes if o.get("result_id") and str(o["result_id"]) in rb_ids
+                ]
+            except WodupError:
+                verified_ids = []
+
+        receipt: dict[str, Any] = {
+            "wod_id": wod_id,
+            "url": wod_preview_url(wod_id),
+            "replayed": False,
+            "committed_count": sum(1 for o in outcomes if o["status"] in {"created", "updated"}),
+            "failed_count": sum(1 for o in outcomes if o["status"] not in {"created", "updated"}),
+            "verified_result_ids": verified_ids,
+            "outcomes": outcomes,
+        }
+        self._write_ledger.finish_commit(token=tok, receipt=receipt)
+        self._write_ledger.append_audit(
+            {
+                "event": "commit",
+                "wod_id": wod_id,
+                "committed_count": receipt["committed_count"],
+                "failed_count": receipt["failed_count"],
+                "verified_result_ids": verified_ids,
+            }
+        )
+        if receipt["failed_count"] == 0:
+            self.state.succeed("wodup_commit_wod_log")
+        else:
+            first_code = next(
+                (str((o.get("error") or {}).get("code") or "") for o in outcomes if o.get("error")),
+                "rate_limited" if breaker_tripped else "rejected",
+            )
+            self.state.fail("wodup_commit_wod_log", first_code if first_code else "rejected")
+        return receipt
+
 
 class Accounts:
     """Multi-user per-person service registry backed by ``account-connections`` (personal-only, ``max_shares=0``)."""
@@ -522,6 +998,10 @@ class Accounts:
                 backend=backend,
                 public_url=self.settings.public_url,
                 is_disconnected=_disconnected,
+                writes_enabled=self.settings.writes_enabled,
+                daily_write_cap=self.settings.daily_write_cap,
+                freeze_path=self.settings.freeze_path,
+                person_dir=pdir,
             )
             self._services[pid] = svc
             return svc

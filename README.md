@@ -1,15 +1,19 @@
 # wodup-mcp
 
-Read-only [Model Context Protocol](https://modelcontextprotocol.io/) (MCP) server
+[Model Context Protocol](https://modelcontextprotocol.io/) (MCP) server
 for [WodUp](https://www.wodup.com): workout history, gym WOD schedules, strength
-PRs, and movement progression over WodUp's GraphQL API.
+PRs, movement progression, and confirmed Strength WOD logging over WodUp's GraphQL API.
 
 ## What it does (and does not do)
 
 - Reads your completed workouts, scores, scaling, RPE, PRs, and notes.
 - Reads today's and upcoming programmed WODs across your subscribed gyms.
 - Reads your strength PRs, heaviest loads, movement stats, and per-movement history.
-- **Never** modifies, logs, or deletes workouts, results, memberships, or billing.
+- Optionally logs or updates **Strength** WOD sets/reps/loads via a two-step
+  `prepare -> confirm_token -> commit` flow (disabled by default; enable with
+  `WODUP_WRITES_ENABLED=1`, pause anytime with `wodup-mcp freeze`).
+- **Never** deletes workouts/results, modifies body measurements, or touches
+  gym memberships or billing.
 - **Never** stores your WodUp password or automates sign-in: humans sign in
   themselves via `wodup-mcp login` (local) or the hosted `signin-window`
   Connections page.
@@ -26,7 +30,7 @@ uvx wodup-mcp
 
 ## Tools
 
-All v1 tools are **R0 read-only**:
+Read tools are **R0 read-only**; Strength WOD logging uses **R2 prepare + confirm_token + commit**:
 
 | Tool | Class | Description |
 |---|---|---|
@@ -37,6 +41,8 @@ All v1 tools are **R0 read-only**:
 | `wodup_get_workout` | R0 read | Full WOD detail: components, movements, coach/pre/post instructions, and your results |
 | `wodup_get_prs` | R0 read | Strength PRs, heaviest loads, movement counts, and summary stats |
 | `wodup_get_movement_history` | R0 read | Search a movement and retrieve your chronological logged results for progression analysis |
+| `wodup_prepare_wod_log` | R0 read | Validate Strength WOD sets/loads, show diff & prior best, mint a 10-minute `confirm_token` (no write) |
+| `wodup_commit_wod_log` | R2 write | Commit a prepared Strength WOD log using a single-use `confirm_token` (requires `WODUP_WRITES_ENABLED=1`) |
 
 ## Documentation
 

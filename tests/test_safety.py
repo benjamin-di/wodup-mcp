@@ -10,7 +10,7 @@ import pytest
 from fixtures import SAMPLE_COOKIE
 
 from wodup_mcp.errors import WodupError
-from wodup_mcp.graphql import OPERATIONS
+from wodup_mcp.graphql import OPERATIONS, WRITE_OPERATIONS
 from wodup_mcp.session import LocalSession
 from wodup_mcp.site import ALLOWED_HOSTS, ALLOWED_PATHS, WodupGraphQLClient, check_target
 from wodup_mcp.state import StateStore
@@ -80,6 +80,16 @@ def test_all_graphql_operations_are_read_only() -> None:
         assert "mutation " not in stripped, f"operation {name} contains a mutation"
 
 
+def test_write_operations_strictly_allowlisted_and_no_destructive_mutations() -> None:
+    assert set(WRITE_OPERATIONS) == {"CreateStrengthResult", "UpdateStrengthResult"}
+    forbidden = ("delete", "stripe", "paypal", "gymadmin", "password", "apikey", "subscription", "impersonat")
+    for name, doc in WRITE_OPERATIONS.items():
+        stripped = doc.lstrip().lower()
+        assert stripped.startswith("mutation "), f"write operation {name} is not a mutation"
+        for bad in forbidden:
+            assert bad not in stripped, f"write operation {name} contains forbidden token {bad!r}"
+
+
 def test_client_refuses_redirects_and_pauses_on_429(tmp_path: Path) -> None:
     session = LocalSession(tmp_path / "session.json")
     session.write(user_agent="TestUA/1.0", cookies=SAMPLE_COOKIE)
@@ -101,3 +111,46 @@ def test_client_refuses_redirects_and_pauses_on_429(tmp_path: Path) -> None:
         client_429.execute("CurrentUserProfile")
     assert exc2.value.code == "rate_limited"
     assert state.snapshot()["paused_until"] is not None
+
+
+def test_mutation_timeout_returns_outcome_unknown_and_validation_returns_rejected(tmp_path: Path) -> None:
+    session = LocalSession(tmp_path / "session.json")
+    session.write(user_agent="TestUA/1.0", cookies=SAMPLE_COOKIE)
+    state = StateStore(tmp_path, budget=10)
+
+    def timeout_handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("timed out after commit")
+
+    client_to = WodupGraphQLClient(session, state, pace_seconds=0, transport=httpx.MockTransport(timeout_handler))
+    with pytest.raises(WodupError) as exc:
+        client_to.execute_mutation("CreateStrengthResult", {"input": {"result": {}}})
+    assert exc.value.code == "outcome_unknown"
+    assert exc.value.payload()["retryable"] is False
+
+    def validation_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"errors": [{"message": "invalid scaling value"}]})
+
+    client_val = WodupGraphQLClient(session, state, pace_seconds=0, transport=httpx.MockTransport(validation_handler))
+    with pytest.raises(WodupError) as exc2:
+        client_val.execute_mutation("CreateStrengthResult", {"input": {"result": {}}})
+    assert exc2.value.code == "rejected"
+    assert "invalid scaling value" not in exc2.value.payload()["next_step"]
+
+    # Partial data + errors, internal/timeout errors, and HTTP 408 must map to outcome_unknown.
+    def partial_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, json={"data": {"createResult": {"result": {"id": "1"}}}, "errors": [{"message": "err"}]}
+        )
+
+    client_part = WodupGraphQLClient(session, state, pace_seconds=0, transport=httpx.MockTransport(partial_handler))
+    with pytest.raises(WodupError) as exc3:
+        client_part.execute_mutation("CreateStrengthResult", {"input": {"result": {}}})
+    assert exc3.value.code == "outcome_unknown"
+
+    def http408_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(408, text="timeout")
+
+    client_408 = WodupGraphQLClient(session, state, pace_seconds=0, transport=httpx.MockTransport(http408_handler))
+    with pytest.raises(WodupError) as exc4:
+        client_408.execute_mutation("CreateStrengthResult", {"input": {"result": {}}})
+    assert exc4.value.code == "outcome_unknown"

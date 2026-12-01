@@ -23,6 +23,7 @@ CURRENT_USER_DATA: dict[str, Any] = {
         "username": "alexr",
         "timeZone": "Asia/Hong_Kong",
         "timeZoneAbbreviation": "HKT",
+        "unitDefaults": {"load": "kg", "distance": "meters", "height": "cm"},
         "prCount": 14,
         "resultsCount": 128,
         "subscribedGyms": [
@@ -298,6 +299,7 @@ class FakeBackend:
 
     def __init__(self, responses: dict[str, Any] | None = None) -> None:
         self.calls: list[tuple[str, dict[str, Any] | None]] = []
+        self.mutations: list[tuple[str, dict[str, Any]]] = []
         self._responses: dict[str, Any] = {
             "CurrentUserProfile": CURRENT_USER_DATA,
             "TimelineRange": TIMELINE_DATA,
@@ -306,6 +308,29 @@ class FakeBackend:
             "AthletePrsAndStats": PRS_DATA,
             "SearchMovements": SEARCH_MOVEMENTS_DATA,
             "MovementHistory": MOVEMENT_HISTORY_DATA,
+            "ResultDetail": {
+                "result": {
+                    "id": "res-901",
+                    "type": "StrengthResult",
+                    "status": "completed",
+                    "scaling": "rx",
+                    "visibility": "PROGRAM_COACHES",
+                    "isAlternating": None,
+                    "prefix": "A",
+                    "perceivedExertion": 8,
+                    "feeling": None,
+                    "doneOn": "2026-12-01",
+                    "doneAt": "2026-12-01T07:30:00Z",
+                    "timeZone": "Asia/Hong_Kong",
+                    "wodId": "wod-501",
+                    "wodComponentId": "comp-1",
+                    "workoutId": "wk-1",
+                    "gymId": "gym-1",
+                    "userId": "user-101",
+                    "notes": "Original coach-visible note",
+                    "details": {"rest": {"type": "as_needed"}, "sets": []},
+                }
+            },
         }
         if responses:
             self._responses.update(responses)
@@ -313,3 +338,33 @@ class FakeBackend:
     def execute(self, operation_name: str, variables: dict[str, Any] | None = None) -> dict[str, Any]:
         self.calls.append((operation_name, variables))
         return self._responses[operation_name]
+
+    def execute_mutation(self, operation_name: str, variables: dict[str, Any]) -> dict[str, Any]:
+        self.mutations.append((operation_name, variables))
+        if operation_name in self._responses:
+            val = self._responses[operation_name]
+            return val(variables) if callable(val) else val
+        if operation_name == "CreateStrengthResult":
+            return {
+                "createResult": {
+                    "result": {
+                        "id": f"res-new-{len(self.mutations)}",
+                        "type": "StrengthResult",
+                        "pr": False,
+                        "description": "4x80 kg",
+                    }
+                }
+            }
+        if operation_name == "UpdateStrengthResult":
+            rid = str(((variables.get("input") or {}).get("resultId")) or "res-901")
+            return {
+                "updateResult": {
+                    "result": {
+                        "id": rid,
+                        "type": "StrengthResult",
+                        "pr": True,
+                        "description": "4x85 kg",
+                    }
+                }
+            }
+        raise KeyError(operation_name)

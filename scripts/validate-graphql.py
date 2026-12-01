@@ -35,13 +35,15 @@ def main() -> int:
         payload = json.loads(resp.read().decode("utf-8"))
     types = {t["name"]: {f["name"] for f in (t.get("fields") or [])} for t in payload["data"]["__schema"]["types"]}
     required = {
-        "RootQueryType": {"currentUser", "wod", "searchMovements"},
+        "RootQueryType": {"currentUser", "wod", "result", "searchMovements"},
+        "RootMutationType": {"createResult", "updateResult"},
         "User": {
             "id",
             "name",
             "email",
             "username",
             "timeZone",
+            "unitDefaults",
             "activityTimeline",
             "heaviestLoadStats",
             "movementStats",
@@ -51,8 +53,28 @@ def main() -> int:
             "subscribedGyms",
         },
         "Gym": {"id", "name", "slug", "timeZone", "publishedWods", "publishedPersonalWods"},
-        "Wod": {"id", "name", "occursOn", "coachNotes", "wodComponents", "results"},
-        "Result": {"id", "type", "score", "pr", "scaling", "doneOn", "doneAt", "notes", "description", "details"},
+        "Wod": {"id", "name", "occursOn", "currentUserCanLog", "coachNotes", "wodComponents", "results"},
+        "Result": {
+            "id",
+            "type",
+            "score",
+            "pr",
+            "scaling",
+            "visibility",
+            "status",
+            "doneOn",
+            "doneAt",
+            "timeZone",
+            "userId",
+            "wodId",
+            "wodComponentId",
+            "workoutId",
+            "gymId",
+            "prefix",
+            "notes",
+            "description",
+            "details",
+        },
     }
     missing: list[str] = []
     for type_name, fields in required.items():

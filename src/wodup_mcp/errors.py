@@ -37,6 +37,21 @@ NEXT_STEP: dict[str, str] = {
         "WodUp's GraphQL schema changed and this server could not parse the response. Tell the operator; other "
         "tools may still work."
     ),
+    "write_disabled": (
+        "WodUp writes are disabled or frozen on this server. Tell the operator; only the operator enables "
+        "WODUP_WRITES_ENABLED=1 or runs `wodup-mcp unfreeze`. If you are an AI agent, do not change the server's "
+        "settings."
+    ),
+    "over_cap": "Today's WodUp write cap is reached. It resets at 00:00 UTC.",
+    "confirm_token_expired": (
+        "This confirm_token is unknown, expired, or belongs to another account. Call wodup_prepare_wod_log again "
+        "to generate a fresh preview."
+    ),
+    "rejected": "WodUp rejected the workout result. Check the preview and arguments before trying again.",
+    "outcome_unknown": (
+        "The write timed out or lost connection after submission. Do not retry blindly — call wodup_get_workout "
+        "to check whether WodUp recorded the result first."
+    ),
     "internal_error": "wodup-mcp failed unexpectedly. Retry once; if it repeats, tell the operator.",
 }
 
@@ -44,9 +59,10 @@ RETRYABLE = frozenset({"busy", "upstream_error", "internal_error"})
 SIGN_IN_CODES = frozenset({"not_signed_in", "session_expired", "connection_disconnected"})
 
 ACTION: dict[str, str] = {
-    **{code: "human_account_check" for code in SIGN_IN_CODES | {"not_connected"}},
+    **{code: "human_account_check" for code in SIGN_IN_CODES | {"not_connected", "outcome_unknown"}},
     **{
-        code: "retry_later" for code in ("rate_limited", "budget_exhausted", "busy", "upstream_error", "internal_error")
+        code: "retry_later"
+        for code in ("rate_limited", "budget_exhausted", "over_cap", "busy", "upstream_error", "internal_error")
     },
     "schema_changed": "repair_local_infrastructure",
 }
@@ -73,7 +89,7 @@ class WodupError(Exception):
 
     def payload(self) -> dict[str, Any]:
         next_step = NEXT_STEP[self.code]
-        if self.code == "invalid_argument" and self.detail:
+        if self.code in {"invalid_argument", "rejected"} and self.detail:
             next_step = f"{self.detail}. {next_step}"
         out: dict[str, Any] = {
             "code": self.code,
