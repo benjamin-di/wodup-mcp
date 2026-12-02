@@ -2,6 +2,12 @@
 
 All notable changes to `wodup-mcp` are documented here.
 
+## [0.4.3] - 2026-12-02
+
+### Changed
+- Adopted `mcp-account-kit[web]==0.1.0` for shared bearer auth, atomic file I/O, build identity, structured JSONL logging, error catalog, rate-limit/budget state, encrypted session storage, OIDC Connections UI, and login-service runtime.
+- Rebased `Dockerfile.login` onto pinned `ghcr.io/benjamin-di/mcp-login-base` to share the locked-down Chrome, noVNC, and `browser-node` base layers.
+
 ## [0.4.2] - 2026-12-02
 
 ### Added
