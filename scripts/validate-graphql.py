@@ -36,7 +36,7 @@ def main() -> int:
     types = {t["name"]: {f["name"] for f in (t.get("fields") or [])} for t in payload["data"]["__schema"]["types"]}
     required = {
         "RootQueryType": {"currentUser", "wod", "result", "searchMovements"},
-        "RootMutationType": {"createResult", "updateResult"},
+        "RootMutationType": {"createResult", "updateResult", "createWeighIn", "updateWeighIn"},
         "User": {
             "id",
             "name",
@@ -44,6 +44,7 @@ def main() -> int:
             "username",
             "timeZone",
             "unitDefaults",
+            "weighIns",
             "activityTimeline",
             "heaviestLoadStats",
             "movementStats",

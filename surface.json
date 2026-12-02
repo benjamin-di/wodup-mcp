@@ -2,7 +2,7 @@
   "schema": 1,
   "service": "wodup-mcp",
   "coverage": {
-    "tools": 9,
+    "tools": 12,
     "prompts": 0,
     "resources": 0,
     "resource_templates": 0,
@@ -14,6 +14,12 @@
     "web": 6
   },
   "tools": [
+    {
+      "name": "wodup_commit_weigh_in",
+      "parameters": [
+        "confirm_token"
+      ]
+    },
     {
       "name": "wodup_commit_wod_log",
       "parameters": [
@@ -57,9 +63,32 @@
       ]
     },
     {
+      "name": "wodup_get_weigh_ins",
+      "parameters": [
+        "limit"
+      ]
+    },
+    {
       "name": "wodup_get_workout",
       "parameters": [
         "wod_id"
+      ]
+    },
+    {
+      "name": "wodup_prepare_weigh_in",
+      "parameters": [
+        "arm",
+        "body_fat_percent",
+        "chest",
+        "existing_weigh_in_id",
+        "hip",
+        "measurement_unit",
+        "notes",
+        "taken_at",
+        "thigh",
+        "waist",
+        "weight",
+        "weight_unit"
       ]
     },
     {

@@ -81,7 +81,7 @@ def test_all_graphql_operations_are_read_only() -> None:
 
 
 def test_write_operations_strictly_allowlisted_and_no_destructive_mutations() -> None:
-    assert set(WRITE_OPERATIONS) == {"CreateStrengthResult", "UpdateStrengthResult"}
+    assert set(WRITE_OPERATIONS) == {"CreateStrengthResult", "UpdateStrengthResult", "CreateWeighIn", "UpdateWeighIn"}
     forbidden = ("delete", "stripe", "paypal", "gymadmin", "password", "apikey", "subscription", "impersonat")
     for name, doc in WRITE_OPERATIONS.items():
         stripped = doc.lstrip().lower()
@@ -154,3 +154,50 @@ def test_mutation_timeout_returns_outcome_unknown_and_validation_returns_rejecte
     with pytest.raises(WodupError) as exc4:
         client_408.execute_mutation("CreateStrengthResult", {"input": {"result": {}}})
     assert exc4.value.code == "outcome_unknown"
+
+
+def test_persistent_client_cookie_isolation_and_token_bucket_pacing(tmp_path: Path) -> None:
+    session = LocalSession(tmp_path / "session.json")
+    session.write(user_agent="TestUA/1.0", cookies=SAMPLE_COOKIE)
+    state = StateStore(tmp_path, budget=10)
+    seen_cookies: list[str] = []
+    slept: list[float] = []
+    now = {"t": 100.0}
+
+    def fake_clock() -> float:
+        return now["t"]
+
+    def fake_sleep(dt: float) -> None:
+        slept.append(dt)
+        now["t"] += dt
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_cookies.append(request.headers.get("cookie", ""))
+        return httpx.Response(
+            200,
+            headers={"Set-Cookie": "leaked_server_cookie=evil; Path=/"},
+            json={"data": {"currentUser": {"id": "user-101"}}},
+        )
+
+    client = WodupGraphQLClient(
+        session,
+        state,
+        pace_seconds=0.5,
+        pace_burst=2,
+        sleep=fake_sleep,
+        clock=fake_clock,
+        transport=httpx.MockTransport(handler),
+    )
+    try:
+        # First 2 calls fit in the burst (0 sleep); 3rd call waits ~0.5s.
+        client.execute("CurrentUserProfile")
+        client.execute("CurrentUserProfile")
+        assert slept == []
+        client.execute("CurrentUserProfile")
+        assert len(slept) == 1 and abs(slept[0] - 0.5) < 1e-6
+        # Set-Cookie from response must never be persisted into subsequent requests.
+        assert all("leaked_server_cookie" not in c for c in seen_cookies)
+        assert all("session_token=" in c for c in seen_cookies)
+        assert client._client is not None and len(client._client.cookies) == 0
+    finally:
+        client.close()

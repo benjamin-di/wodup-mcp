@@ -6,6 +6,7 @@ seam to adopt WodUp's official Athlete REST API once it adds results, PRs, and g
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import threading
@@ -25,6 +26,8 @@ from .graphql import (
     normalize_prs,
     normalize_schedule,
     normalize_timeline,
+    normalize_weigh_in,
+    normalize_weigh_ins,
     normalize_wod_detail,
 )
 from .session import LocalSession
@@ -42,8 +45,11 @@ from .writes import (
     _utc_now_iso,
     _validate_sets,
     build_update_patch,
+    build_weigh_in_update_patch,
     format_preview_text,
+    format_weigh_in_preview,
     prior_loads_by_movement,
+    validate_weigh_in_fields,
     wod_preview_url,
 )
 
@@ -339,16 +345,11 @@ class WodupService:
         try:
             candidates: list[dict[str, Any]] = []
             chosen: dict[str, Any] | None = None
-            logged = self._logged_movements()
 
             if raw.isdigit():
-                for _cnt, mov in logged:
-                    if str(mov.get("id") or "") == raw:
-                        chosen = mov
-                        break
-                if chosen is None:
-                    chosen = {"id": raw, "name": None, "slug": None, "category": None}
+                chosen = {"id": raw, "name": None, "slug": None, "category": None}
             else:
+                logged = self._logged_movements()
                 needle = raw.casefold()
                 # Prefer the athlete's own logged movements so canonical movements (e.g. "Back Squat")
                 # are not shadowed by alphabetically earlier custom gym variants ("½ Back Squat").
@@ -430,15 +431,14 @@ class WodupService:
             done_on = _parse_iso_date(done_on, "done_on").isoformat()
 
         try:
-            wod_data = self._backend.execute("WodDetail", {"id": wid})
-            wod = wod_data.get("wod")
+            ctx_data = self._backend.execute("PrepareWodLogContext", {"id": wid})
+            wod = ctx_data.get("wod")
             if not isinstance(wod, dict):
                 raise WodupError("not_found")
             if wod.get("currentUserCanLog") is False:
                 raise WodupError("rejected", detail="WodUp reports currentUserCanLog=false for this WOD")
 
-            prof_data = self._backend.execute("CurrentUserProfile")
-            user = prof_data.get("currentUser")
+            user = ctx_data.get("currentUser")
             if not isinstance(user, dict) or not user.get("id"):
                 raise WodupError("schema_changed", log_detail="missing currentUser.id")
             user_id = str(user["id"])
@@ -453,12 +453,7 @@ class WodupService:
             if default_unit not in {"kg", "lb"}:
                 default_unit = "kg"
 
-            prior_loads: dict[int, dict[str, Any]] = {}
-            try:
-                prs_data = self._backend.execute("AthletePrsAndStats", {"duration": 3650})
-                prior_loads = prior_loads_by_movement(prs_data)
-            except WodupError:
-                prior_loads = {}
+            prior_loads = prior_loads_by_movement({"currentUser": user})
 
             components = [c for c in (wod.get("wodComponents") or []) if isinstance(c, dict)]
             existing_results = [r for r in (wod.get("results") or []) if isinstance(r, dict)]
@@ -718,9 +713,17 @@ class WodupService:
                                 "rejected", detail="existing_result_id does not match target WOD component"
                             )
                         patch = build_update_patch(existing_obj, entry)
+                        wire_patch = {
+                            **patch,
+                            "details": (
+                                json.dumps(patch["details"], separators=(",", ":"))
+                                if isinstance(patch.get("details"), dict)
+                                else patch.get("details")
+                            ),
+                        }
                         resp = self._backend.execute_mutation(
                             "UpdateStrengthResult",
-                            {"input": {"resultId": existing_id, "patch": patch}},
+                            {"input": {"resultId": existing_id, "patch": wire_patch}},
                         )
                         raw_upd = resp.get("updateResult")
                         res_obj = raw_upd.get("result") if isinstance(raw_upd, dict) else None
@@ -748,9 +751,18 @@ class WodupService:
                                     f"Component {prefix or comp_id} already has logged result(s) ({ids}) since prepare"
                                 ),
                             )
+                        raw_input = entry["result_input"]
+                        wire_result = {
+                            **raw_input,
+                            "details": (
+                                json.dumps(raw_input["details"], separators=(",", ":"))
+                                if isinstance(raw_input.get("details"), dict)
+                                else raw_input.get("details")
+                            ),
+                        }
                         resp = self._backend.execute_mutation(
                             "CreateStrengthResult",
-                            {"input": {"result": entry["result_input"]}},
+                            {"input": {"result": wire_result}},
                         )
                         raw_crt = resp.get("createResult")
                         res_obj = raw_crt.get("result") if isinstance(raw_crt, dict) else None
@@ -846,6 +858,272 @@ class WodupService:
                 "rate_limited" if breaker_tripped else "rejected",
             )
             self.state.fail("wodup_commit_wod_log", first_code if first_code else "rejected")
+        return receipt
+
+    def get_weigh_ins(self, *, limit: int = 25) -> dict[str, Any]:
+        self._check_connected()
+        if not 1 <= limit <= MAX_LIMIT:
+            raise invalid(f"limit must be between 1 and {MAX_LIMIT}")
+        try:
+            data = self._backend.execute("WeighIns")
+            user = data.get("currentUser")
+            if not isinstance(user, dict):
+                raise WodupError("schema_changed", log_detail="missing currentUser")
+            self.state.succeed("wodup_get_weigh_ins")
+            return normalize_weigh_ins(user, limit=limit)
+        except WodupError as exc:
+            self.state.fail("wodup_get_weigh_ins", exc.code)
+            raise
+
+    def prepare_weigh_in(
+        self,
+        *,
+        weight: float | None = None,
+        body_fat_percent: float | None = None,
+        waist: float | None = None,
+        chest: float | None = None,
+        arm: float | None = None,
+        thigh: float | None = None,
+        hip: float | None = None,
+        weight_unit: str | None = None,
+        measurement_unit: str | None = None,
+        taken_at: str | None = None,
+        notes: str | None = None,
+        existing_weigh_in_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Validate and prepare a WodUp weigh-in create/update, minting a 10m single-use confirm_token."""
+        self._check_connected()
+        self._check_writes_allowed()
+        sess = self.session.load()
+        if sess is None:
+            raise WodupError("not_signed_in")
+        existing_id = existing_weigh_in_id.strip() if existing_weigh_in_id is not None else None
+        if existing_id is not None and not WOD_ID_RE.fullmatch(existing_id):
+            raise invalid("existing_weigh_in_id must be a valid WodUp weigh-in identifier")
+
+        try:
+            data = self._backend.execute("WeighIns")
+            user = data.get("currentUser")
+            if not isinstance(user, dict) or not user.get("id"):
+                raise WodupError("schema_changed", log_detail="missing currentUser.id")
+            user_id = str(user["id"])
+            if sess.provider_user_id and str(sess.provider_user_id) != user_id:
+                raise WodupError("session_expired", log_detail="currentUser.id mismatch against pinned session")
+            tz = str(user.get("timeZone") or "UTC")
+            raw_units = user.get("unitDefaults")
+            unit_defaults: dict[str, Any] = raw_units if isinstance(raw_units, dict) else {}
+            default_w_unit = str(unit_defaults.get("load") or "kg").strip().lower()
+            if default_w_unit not in {"kg", "lb"}:
+                default_w_unit = "kg"
+            raw_height = str(unit_defaults.get("height") or "cm").strip().lower()
+            default_m_unit = "cm" if raw_height == "cm" else "in"
+
+            create_params, explicit_overrides = validate_weigh_in_fields(
+                measurements={
+                    "weight": weight,
+                    "body_fat_percent": body_fat_percent,
+                    "waist": waist,
+                    "chest": chest,
+                    "arm": arm,
+                    "thigh": thigh,
+                    "hip": hip,
+                },
+                weight_unit=weight_unit,
+                measurement_unit=measurement_unit,
+                default_weight_unit=default_w_unit,
+                default_measurement_unit=default_m_unit,
+                taken_at=taken_at,
+                time_zone=tz,
+                notes=notes,
+            )
+
+            existing_list = [w for w in (user.get("weighIns") or []) if isinstance(w, dict)]
+            existing_list.sort(key=lambda w: str(w.get("takenAt") or ""), reverse=True)
+            latest_norm = normalize_weigh_in(existing_list[0]) if existing_list else None
+            existing_ids = [str(w.get("id") or "") for w in existing_list if w.get("id")]
+
+            if existing_id:
+                matched = next((w for w in existing_list if str(w.get("id") or "") == existing_id), None)
+                if matched is None:
+                    raise invalid(f"existing_weigh_in_id '{existing_id}' was not found on your WodUp account")
+                action = "update"
+                preview_params = build_weigh_in_update_patch(matched, explicit_overrides, defaults=create_params)
+            else:
+                action = "create"
+                preview_params = create_params
+
+            prepared_entry: dict[str, Any] = {
+                "action": action,
+                "existing_weigh_in_id": existing_id,
+                "existing_ids_before": existing_ids,
+                "create_params": create_params,
+                "explicit_overrides": explicit_overrides,
+            }
+            preview: dict[str, Any] = {
+                "action": action,
+                "existing_weigh_in_id": existing_id,
+                "weigh_in": preview_params,
+                "latest": latest_norm,
+            }
+            used_today, cap = self._write_ledger.remaining_cap()
+            token, expires_at = self._write_ledger.store_prepared(
+                person_id=self.person_id,
+                session_id=sess.session_id,
+                session_generation=sess.generation,
+                provider_user_id=user_id,
+                wod_id=f"weigh_in:{existing_id or 'new'}",
+                payload_hash=_payload_hash("weigh_in", [prepared_entry]),
+                preview=preview,
+                prepared_entries=[prepared_entry],
+                kind="weigh_in",
+                token_prefix="wwin_",
+            )
+            self.state.succeed("wodup_prepare_weigh_in")
+            return {
+                "confirm_token": token,
+                "expires_at": expires_at,
+                "writes_today": used_today,
+                "daily_write_cap": cap,
+                "preview": preview,
+                "summary": format_weigh_in_preview(
+                    action=action,
+                    params=preview_params,
+                    existing_id=existing_id,
+                    latest=latest_norm,
+                ),
+            }
+        except WodupError as exc:
+            self.state.fail("wodup_prepare_weigh_in", exc.code)
+            raise
+
+    def commit_weigh_in(self, *, confirm_token: str) -> dict[str, Any]:
+        """Commit a prepared WodUp weigh-in using its 10-minute single-use confirm_token."""
+        self._check_connected()
+        self._check_writes_allowed()
+        sess = self.session.load()
+        if sess is None:
+            raise WodupError("not_signed_in")
+        tok = confirm_token.strip()
+        if not tok:
+            raise invalid("confirm_token is required")
+
+        mode, rec = self._write_ledger.claim_for_commit(
+            token=tok,
+            person_id=self.person_id,
+            session_id=sess.session_id,
+            session_generation=sess.generation,
+            provider_user_id=sess.provider_user_id,
+            expected_kind="weigh_in",
+        )
+        if mode == "replay":
+            return {**rec, "replayed": True}
+
+        entries = list(rec.get("entries") or [])
+        entry: dict[str, Any] = entries[0] if entries and isinstance(entries[0], dict) else {}
+        action = str(entry.get("action") or "create")
+
+        try:
+            try:
+                self._check_connected()
+                self._check_writes_allowed()
+                if action == "update":
+                    existing_id = str(entry.get("existing_weigh_in_id") or "")
+                    live_data = self._backend.execute("WeighIns")
+                    live_user = live_data.get("currentUser")
+                    if not isinstance(live_user, dict):
+                        raise WodupError("schema_changed", log_detail="missing currentUser on WeighIns")
+                    expected_puid = str(rec.get("provider_user_id") or "")
+                    if expected_puid and str(live_user.get("id") or "") != expected_puid:
+                        raise WodupError("session_expired", log_detail="currentUser.id mismatch on weigh-in update")
+                    live_list = [w for w in (live_user.get("weighIns") or []) if isinstance(w, dict)]
+                    existing_obj = next((w for w in live_list if str(w.get("id") or "") == existing_id), None)
+                    if existing_obj is None:
+                        raise WodupError("not_found", log_detail=f"weigh-in {existing_id} missing on update")
+                    patch = build_weigh_in_update_patch(
+                        existing_obj,
+                        dict(entry.get("explicit_overrides") or {}),
+                        defaults=dict(entry.get("create_params") or {}),
+                    )
+                    resp = self._backend.execute_mutation(
+                        "UpdateWeighIn",
+                        {"input": {"weighInId": existing_id, "patch": patch}},
+                    )
+                    raw_upd = resp.get("updateWeighIn")
+                    upd_user = raw_upd.get("currentUser") if isinstance(raw_upd, dict) else None
+                    if not isinstance(upd_user, dict):
+                        raise WodupError("outcome_unknown", log_detail="updateWeighIn returned null currentUser")
+                    upd_list = [w for w in (upd_user.get("weighIns") or []) if isinstance(w, dict)]
+                    matched = next((w for w in upd_list if str(w.get("id") or "") == existing_id), None)
+                    if matched is None:
+                        raise WodupError("outcome_unknown", log_detail="updated weigh-in missing from response")
+                    receipt: dict[str, Any] = {
+                        "action": "update",
+                        "replayed": False,
+                        "status": "updated",
+                        "weigh_in": normalize_weigh_in(matched),
+                    }
+                else:
+                    before_ids = {str(i) for i in (entry.get("existing_ids_before") or [])}
+                    target_taken_at = str((entry.get("create_params") or {}).get("takenAt") or "")
+                    resp = self._backend.execute_mutation(
+                        "CreateWeighIn",
+                        {"input": {"weighIn": entry["create_params"]}},
+                    )
+                    raw_crt = resp.get("createWeighIn")
+                    crt_user = raw_crt.get("currentUser") if isinstance(raw_crt, dict) else None
+                    if not isinstance(crt_user, dict):
+                        raise WodupError("outcome_unknown", log_detail="createWeighIn returned null currentUser")
+                    crt_list = [w for w in (crt_user.get("weighIns") or []) if isinstance(w, dict)]
+                    new_items = [w for w in crt_list if w.get("id") and str(w["id"]) not in before_ids]
+                    if not new_items:
+                        raise WodupError("outcome_unknown", log_detail="created weigh-in not found in response")
+                    new_items.sort(
+                        key=lambda w: (
+                            1 if str(w.get("takenAt") or "") == target_taken_at else 0,
+                            str(w.get("takenAt") or ""),
+                        ),
+                        reverse=True,
+                    )
+                    receipt = {
+                        "action": "create",
+                        "replayed": False,
+                        "status": "created",
+                        "weigh_in": normalize_weigh_in(new_items[0]),
+                    }
+            except WodupError as exc:
+                receipt = {
+                    "action": action,
+                    "replayed": False,
+                    "status": "outcome_unknown" if exc.code == "outcome_unknown" else "failed",
+                    "weigh_in": None,
+                    "error": exc.payload(),
+                }
+        except BaseException:
+            crash_receipt: dict[str, Any] = {
+                "action": action,
+                "replayed": False,
+                "status": "outcome_unknown",
+                "weigh_in": None,
+                "error": WodupError("outcome_unknown").payload(),
+            }
+            self._write_ledger.finish_commit(token=tok, receipt=crash_receipt)
+            self._write_ledger.append_audit({"event": "weigh_in_aborted", "action": action})
+            raise
+
+        self._write_ledger.finish_commit(token=tok, receipt=receipt)
+        self._write_ledger.append_audit(
+            {
+                "event": "weigh_in_commit",
+                "action": action,
+                "status": receipt["status"],
+                "weigh_in_id": (receipt.get("weigh_in") or {}).get("id"),
+            }
+        )
+        if receipt["status"] in {"created", "updated"}:
+            self.state.succeed("wodup_commit_weigh_in")
+        else:
+            err_code = str((receipt.get("error") or {}).get("code") or "rejected")
+            self.state.fail("wodup_commit_weigh_in", err_code)
         return receipt
 
 

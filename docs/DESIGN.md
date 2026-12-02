@@ -46,8 +46,11 @@ and operator kill-switch `wodup-mcp freeze` / `unfreeze`):
 | `wodup_get_workout` | R0 read | Single WOD detail by id |
 | `wodup_get_prs` | R0 read | Native server-side PR/load/movement stats; optional movement filter |
 | `wodup_get_movement_history` | R0 read | Search movement by name + chronological logged results |
-| `wodup_prepare_wod_log` | R0 read | Validates Strength WOD components/sets, checks existing results & prior bests, mints 10m single-use `confirm_token` |
+| `wodup_prepare_wod_log` | R0 read | Validates Strength WOD components/sets in 1 combined GraphQL query, mints 10m single-use `confirm_token` |
 | `wodup_commit_wod_log` | R2 write | Durable per-person write ledger + append-only `write-audit.jsonl`, TOCTOU live re-check, full-merge update, replay idempotency |
+| `wodup_get_weigh_ins` | R0 read | Logged bodyweight, body fat %, and circumference measurements |
+| `wodup_prepare_weigh_in` | R0 read | Validates weigh-in create/update, previews against latest entry, mints 10m kind-fenced `wwin_` `confirm_token` |
+| `wodup_commit_weigh_in` | R2 write | Durable R2 `CreateWeighIn`/`UpdateWeighIn` with full-merge update preservation and replay idempotency |
 
 ## Key decisions
 
@@ -55,7 +58,7 @@ and operator kill-switch `wodup-mcp freeze` / `unfreeze`):
 |---|---|
 | `WodupBackend` Protocol over `www.wodup.com/api/graphql` | Gives full workout/PR/schedule coverage today while keeping a clean seam to swap in `athlete-api.wodup.com` later. |
 | Human-only `signin-window[oidc]` + `account-connections` (`max_shares=0`) | Serving code never sees passwords or runs browser automation. Durable POSIX disconnect barriers and immutable OIDC subject binding from commit 1. |
-| Single network module (`site.py`) | Structural boundary pinned by `tests/test_safety.py`: host allowlist `www.wodup.com`, path allowlist `/api/graphql`, no redirects off-allowlist, 1 req/s pacing, UTC daily budget, persisted 5m/30m breaker. |
+| Single network module (`site.py`) | Structural boundary pinned by `tests/test_safety.py`: host allowlist `www.wodup.com`, path allowlist `/api/graphql`, no redirects off-allowlist, token-bucket pacing (burst 2, 0.5s refill), UTC daily budget, persisted 5m/30m breaker. |
 | Native GraphQL stats queries instead of timeline scraping | `heaviestLoadStats`, `strengthPrsForMovements`, `movementStats`, and `resultsForMovement` answer PR and progression questions in 1–2 requests instead of scanning years of pages. |
 | Open Pydantic output schemas (`extra="allow"`) + closed error envelope | Additive fields never break clients; exception text and raw provider bodies never reach the model. |
 | Untrusted content sanitization | Workout descriptions, coach notes, and athlete notes have control/ANSI characters stripped and are declared untrusted data in server `instructions`. |

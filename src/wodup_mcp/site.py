@@ -4,12 +4,13 @@ Structural invariants (pinned by ``tests/test_safety.py``):
 - No other module in ``wodup_mcp`` may import ``httpx``, ``urllib.request``, ``requests``, or ``aiohttp``.
 - Only ``ALLOWED_HOSTS`` (``www.wodup.com``) and ``ALLOWED_PATHS`` (``/api/graphql``) may be contacted.
 - Redirects are disabled (``follow_redirects=False``); any 3xx response is refused.
-- Requests are serialized per-process with polite pacing (~1 req/s), per-account and shared UTC daily budgets,
-  and a persisted pushback breaker on 429/403/5xx.
+- Requests are serialized per-process with token-bucket pacing (burst 2, 0.5s refill), per-account and shared
+  UTC daily budgets, and a persisted pushback breaker on 429/403/5xx.
 """
 
 from __future__ import annotations
 
+import http.cookiejar
 import logging
 import threading
 import time
@@ -20,7 +21,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from .errors import WodupError
-from .graphql import OPERATIONS, WRITE_OPERATIONS
+from .graphql import OPERATIONS, WRITE_OPERATIONS, clean_text
 from .session import DEFAULT_UA, LocalSession
 from .state import StateStore
 
@@ -29,7 +30,8 @@ log = logging.getLogger("wodup.site")
 ALLOWED_HOSTS: frozenset[str] = frozenset({"www.wodup.com"})
 ALLOWED_PATHS: frozenset[str] = frozenset({"/api/graphql"})
 GRAPHQL_URL = "https://www.wodup.com/api/graphql"
-PACE_SECONDS = 1.0
+PACE_SECONDS = 0.5
+PACE_BURST = 2
 REQUEST_TIMEOUT = 20.0
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 
@@ -54,6 +56,7 @@ class WodupGraphQLClient:
         *,
         shared_state: StateStore | None = None,
         pace_seconds: float = PACE_SECONDS,
+        pace_burst: int = PACE_BURST,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
         transport: httpx.BaseTransport | None = None,
@@ -62,21 +65,66 @@ class WodupGraphQLClient:
         self._state = state
         self._shared = shared_state
         self._pace = pace_seconds
+        self._burst = max(1, pace_burst)
         self._sleep = sleep
         self._clock = clock
         self._transport = transport
         self._pace_lock = threading.Lock()
-        self._last_request_at = 0.0
+        self._tokens = float(self._burst)
+        self._last_refill_at: float | None = None
+        self._client_lock = threading.Lock()
+        self._client: httpx.Client | None = None
+
+    def _get_client(self) -> httpx.Client:
+        with self._client_lock:
+            if self._client is None or self._client.is_closed:
+                client = httpx.Client(
+                    follow_redirects=False,
+                    timeout=REQUEST_TIMEOUT,
+                    transport=self._transport,
+                )
+                # Reject all Set-Cookie responses so the persistent pool jar never stores cookies.
+                client.cookies.jar.set_policy(http.cookiejar.DefaultCookiePolicy(allowed_domains=[]))
+                self._client = client
+            return self._client
+
+    def close(self) -> None:
+        with self._client_lock:
+            if self._client is not None and not self._client.is_closed:
+                self._client.close()
+            self._client = None
+
+    def _post_json(
+        self, url: str, *, headers: dict[str, str], cookies: dict[str, str], body: dict[str, Any]
+    ) -> httpx.Response:
+        req_headers = dict(headers)
+        if cookies:
+            req_headers["Cookie"] = "; ".join(f"{k}={v}" for k, v in cookies.items())
+        client = self._get_client()
+        try:
+            return client.post(url, headers=req_headers, json=body)
+        finally:
+            # Never retain Set-Cookie headers in the shared HTTP/1.1 connection pool jar.
+            client.cookies.clear()
 
     def _wait_pace(self) -> None:
         if self._pace <= 0:
             return
         with self._pace_lock:
             now = self._clock()
-            wait = self._pace - (now - self._last_request_at)
-            if wait > 0:
+            if self._last_refill_at is None:
+                self._last_refill_at = now
+            else:
+                elapsed = max(0.0, now - self._last_refill_at)
+                self._tokens = min(float(self._burst), self._tokens + elapsed / self._pace)
+                self._last_refill_at = now
+            if self._tokens < 1.0:
+                wait = (1.0 - self._tokens) * self._pace
                 self._sleep(wait)
-            self._last_request_at = self._clock()
+                self._tokens = 0.0
+                self._last_refill_at = self._clock()
+            else:
+                self._tokens -= 1.0
 
     def _headers_and_cookies(self) -> tuple[dict[str, str], dict[str, str]]:
         sess = self._session.load()
@@ -122,13 +170,7 @@ class WodupGraphQLClient:
             body["variables"] = variables
 
         try:
-            with httpx.Client(
-                cookies=cookies,
-                follow_redirects=False,
-                timeout=REQUEST_TIMEOUT,
-                transport=self._transport,
-            ) as client:
-                response = client.post(url, headers=headers, json=body)
+            response = self._post_json(url, headers=headers, cookies=cookies, body=body)
         except httpx.TimeoutException as exc:
             raise WodupError("upstream_error", log_detail=f"timeout on {operation_name}") from exc
         except httpx.HTTPError as exc:
@@ -217,13 +259,7 @@ class WodupGraphQLClient:
         body: dict[str, Any] = {"operationName": operation_name, "query": query, "variables": variables}
 
         try:
-            with httpx.Client(
-                cookies=cookies,
-                follow_redirects=False,
-                timeout=REQUEST_TIMEOUT,
-                transport=self._transport,
-            ) as client:
-                response = client.post(url, headers=headers, json=body)
+            response = self._post_json(url, headers=headers, cookies=cookies, body=body)
         except httpx.TimeoutException as exc:
             raise WodupError("outcome_unknown", log_detail=f"mutation timeout on {operation_name}") from exc
         except httpx.HTTPError as exc:
@@ -275,6 +311,14 @@ class WodupGraphQLClient:
             has_non_null_data = isinstance(data, dict) and any(v is not None for v in data.values())
             if has_non_null_data or _looks_uncertain(errors):
                 raise WodupError("outcome_unknown", log_detail=f"uncertain GraphQL mutation errors ({len(errors)})")
+            err_keys: list[str] = []
+            for e in errors[:5]:
+                if not isinstance(e, dict):
+                    continue
+                ext = e.get("extensions")
+                raw_key = e.get("key") or (ext.get("code") if isinstance(ext, dict) else None) or "validation"
+                err_keys.append(clean_text(raw_key, max_len=64) or "validation")
+            log.warning("GraphQL mutation %s rejected (%d errors): keys=%s", operation_name, len(errors), err_keys)
             raise WodupError("rejected", log_detail=f"GraphQL mutation validation errors ({len(errors)})")
 
         if not isinstance(data, dict):

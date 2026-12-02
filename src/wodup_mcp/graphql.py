@@ -449,20 +449,164 @@ mutation UpdateStrengthResult($input: UpdateResultInput!) {
 }
 """
 
+PREPARE_WOD_LOG_CONTEXT_QUERY = """\
+query PrepareWodLogContext($id: ID!) {
+  wod(id: $id) {
+    id
+    name
+    occursOn
+    publishAt
+    coachNotes
+    currentUserCanLog
+    gym {
+      id
+      name
+      slug
+      timeZone
+    }
+    wodComponents {
+      id
+      prefix
+      rowOrder
+      name
+      workout {
+        id
+        type
+        name
+        description
+        details
+        movements {
+          id
+          name
+          slug
+          category
+        }
+      }
+    }
+    results(currentUser: true) {
+      id
+      type
+      wodComponentId
+      pr
+      notes
+      description
+      doneOn
+      doneAt
+      scaling
+      score
+    }
+  }
+  currentUser {
+    id
+    timeZone
+    unitDefaults
+    heaviestLoadStats {
+      load
+      loadUnit
+      reps
+      doneAt
+      movement {
+        id
+        name
+      }
+    }
+  }
+}
+"""
+
+WEIGH_INS_QUERY = """\
+query WeighIns {
+  currentUser {
+    id
+    timeZone
+    unitDefaults
+    weighIns {
+      id
+      takenAt
+      weight
+      weightUnit
+      bodyFatPercent
+      waist
+      chest
+      arm
+      thigh
+      hip
+      measurementUnit
+      timeZone
+      notes
+    }
+  }
+}
+"""
+
+CREATE_WEIGH_IN_MUTATION = """\
+mutation CreateWeighIn($input: CreateWeighInInput!) {
+  createWeighIn(input: $input) {
+    currentUser {
+      id
+      weighIns {
+        id
+        takenAt
+        weight
+        weightUnit
+        bodyFatPercent
+        waist
+        chest
+        arm
+        thigh
+        hip
+        measurementUnit
+        timeZone
+        notes
+      }
+    }
+  }
+}
+"""
+
+UPDATE_WEIGH_IN_MUTATION = """\
+mutation UpdateWeighIn($input: UpdateWeighInInput!) {
+  updateWeighIn(input: $input) {
+    currentUser {
+      id
+      weighIns {
+        id
+        takenAt
+        weight
+        weightUnit
+        bodyFatPercent
+        waist
+        chest
+        arm
+        thigh
+        hip
+        measurementUnit
+        timeZone
+        notes
+      }
+    }
+  }
+}
+"""
+
 OPERATIONS: dict[str, str] = {
     "CurrentUserProfile": CURRENT_USER_QUERY,
     "TimelineRange": TIMELINE_QUERY,
     "GymSchedule": SCHEDULE_QUERY,
     "WodDetail": WOD_DETAIL_QUERY,
+    "PrepareWodLogContext": PREPARE_WOD_LOG_CONTEXT_QUERY,
     "AthletePrsAndStats": PRS_AND_STATS_QUERY,
     "SearchMovements": SEARCH_MOVEMENTS_QUERY,
     "MovementHistory": MOVEMENT_HISTORY_QUERY,
     "ResultDetail": RESULT_DETAIL_QUERY,
+    "WeighIns": WEIGH_INS_QUERY,
 }
 
 WRITE_OPERATIONS: dict[str, str] = {
     "CreateStrengthResult": CREATE_STRENGTH_RESULT_MUTATION,
     "UpdateStrengthResult": UPDATE_STRENGTH_RESULT_MUTATION,
+    "CreateWeighIn": CREATE_WEIGH_IN_MUTATION,
+    "UpdateWeighIn": UPDATE_WEIGH_IN_MUTATION,
 }
 
 
@@ -818,4 +962,35 @@ def normalize_movement_history(
         "strength_prs": prs,
         "results": results,
         "truncated": truncated,
+    }
+
+
+def normalize_weigh_in(raw: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": str(raw.get("id") or ""),
+        "taken_at": clean_text(raw.get("takenAt"), max_len=64),
+        "weight": raw.get("weight"),
+        "weight_unit": clean_text(raw.get("weightUnit"), max_len=16),
+        "body_fat_percent": raw.get("bodyFatPercent"),
+        "waist": raw.get("waist"),
+        "chest": raw.get("chest"),
+        "arm": raw.get("arm"),
+        "thigh": raw.get("thigh"),
+        "hip": raw.get("hip"),
+        "measurement_unit": clean_text(raw.get("measurementUnit"), max_len=16),
+        "time_zone": clean_text(raw.get("timeZone"), max_len=64),
+        "notes": clean_text(raw.get("notes"), max_len=500),
+    }
+
+
+def normalize_weigh_ins(user: dict[str, Any], *, limit: int = 25) -> dict[str, Any]:
+    raw_items = [w for w in (user.get("weighIns") or []) if isinstance(w, dict)]
+    raw_items.sort(key=lambda w: str(w.get("takenAt") or ""), reverse=True)
+    truncated = len(raw_items) > limit
+    items = [normalize_weigh_in(w) for w in raw_items[:limit]]
+    return {
+        "count": len(items),
+        "total_count": len(raw_items),
+        "truncated": truncated,
+        "weigh_ins": items,
     }

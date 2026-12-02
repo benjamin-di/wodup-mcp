@@ -144,10 +144,74 @@ class _ScriptedBackend:
 
 
 def _base_handlers(wod_payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    wod_obj = wod_payload if wod_payload is not None else _strength_wod()
+
+    def _prepare_ctx(_v: dict[str, Any]) -> dict[str, Any]:
+        wd = wod_obj(_v) if callable(wod_obj) else wod_obj
+        user = {
+            **fixtures.CURRENT_USER_DATA["currentUser"],
+            "heaviestLoadStats": fixtures.PRS_DATA["currentUser"]["heaviestLoadStats"],
+        }
+        return {"wod": wd.get("wod"), "currentUser": user}
+
     return {
         "CurrentUserProfile": fixtures.CURRENT_USER_DATA,
-        "WodDetail": wod_payload if wod_payload is not None else _strength_wod(),
+        "WodDetail": wod_obj,
+        "PrepareWodLogContext": _prepare_ctx,
         "AthletePrsAndStats": fixtures.PRS_DATA,
+        "WeighIns": {
+            "currentUser": {
+                "id": "user-101",
+                "timeZone": "Asia/Hong_Kong",
+                "unitDefaults": {"load": "kg", "distance": "meters", "height": "cm"},
+                "weighIns": [
+                    {
+                        "id": "wi-100",
+                        "takenAt": "2026-11-15T07:30:00Z",
+                        "weight": 82.5,
+                        "weightUnit": "kg",
+                        "bodyFatPercent": 15.2,
+                        "waist": 84.0,
+                        "chest": None,
+                        "arm": None,
+                        "thigh": None,
+                        "hip": None,
+                        "measurementUnit": "cm",
+                        "timeZone": "Asia/Hong_Kong",
+                        "notes": "Morning scale",
+                    }
+                ],
+            }
+        },
+        "CreateWeighIn": lambda v: {
+            "createWeighIn": {
+                "currentUser": {
+                    "id": "user-101",
+                    "weighIns": [
+                        {"id": "wi-new-1", **v["input"]["weighIn"]},
+                        {
+                            "id": "wi-100",
+                            "takenAt": "2026-11-15T07:30:00Z",
+                            "weight": 82.5,
+                            "weightUnit": "kg",
+                            "bodyFatPercent": 15.2,
+                            "waist": 84.0,
+                            "measurementUnit": "cm",
+                            "timeZone": "Asia/Hong_Kong",
+                            "notes": "Morning scale",
+                        },
+                    ],
+                }
+            }
+        },
+        "UpdateWeighIn": lambda v: {
+            "updateWeighIn": {
+                "currentUser": {
+                    "id": "user-101",
+                    "weighIns": [{"id": v["input"]["weighInId"], **v["input"]["patch"]}],
+                }
+            }
+        },
         "CreateStrengthResult": lambda v: {
             "createResult": {
                 "result": {
@@ -378,8 +442,7 @@ def test_commit_wod_detail_fails_closed_and_does_not_wedge(tmp_path: Path) -> No
             return _strength_wod()
         raise WodupError("upstream_error")
 
-    h1 = _base_handlers()
-    h1["WodDetail"] = wod_err
+    h1 = _base_handlers(wod_err)
     h1["CreateStrengthResult"] = lambda _v: calls1.__setitem__("mutated", True) or {}
     svc1, _ = _make_service(tmp_path / "err", h1)
     prep1 = svc1.prepare_wod_log(wod_id="wod-701", entries=[{"component": "A1", "sets": [{"reps": 6, "load": 80}]}])
@@ -395,8 +458,7 @@ def test_commit_wod_detail_fails_closed_and_does_not_wedge(tmp_path: Path) -> No
         calls2["n"] += 1
         return _strength_wod() if calls2["n"] == 1 else {"wod": None}
 
-    h2 = _base_handlers()
-    h2["WodDetail"] = wod_null
+    h2 = _base_handlers(wod_null)
     h2["CreateStrengthResult"] = lambda _v: calls2.__setitem__("mutated", True) or {}
     svc2, _ = _make_service(tmp_path / "null", h2)
     prep2 = svc2.prepare_wod_log(wod_id="wod-701", entries=[{"component": "A1", "sets": [{"reps": 6, "load": 80}]}])
@@ -414,8 +476,7 @@ def test_commit_wod_detail_fails_closed_and_does_not_wedge(tmp_path: Path) -> No
             return _strength_wod()
         raise RuntimeError("boom")
 
-    h3 = _base_handlers()
-    h3["WodDetail"] = wod_crash
+    h3 = _base_handlers(wod_crash)
     svc3, _ = _make_service(tmp_path / "crash", h3)
     prep3 = svc3.prepare_wod_log(wod_id="wod-701", entries=[{"component": "A1", "sets": [{"reps": 6, "load": 80}]}])
     with pytest.raises(RuntimeError, match="boom"):
@@ -439,8 +500,7 @@ def test_toctou_duplicate_creation_blocked_on_commit(tmp_path: Path) -> None:
             ]
         )
 
-    handlers = _base_handlers()
-    handlers["WodDetail"] = wod_handler
+    handlers = _base_handlers(wod_handler)
     svc, _ = _make_service(tmp_path, handlers)
     prep = svc.prepare_wod_log(
         wod_id="wod-701",
@@ -597,3 +657,194 @@ def test_build_update_patch_preserves_private_and_untouched_fields() -> None:
     assert patch2["scaling"] == "rx"
     assert patch2["doneOn"] == "2026-12-02"
     assert patch2["notes"] == "updated"
+
+
+def test_weigh_in_read_prepare_commit_update_and_cross_token_fencing(tmp_path: Path) -> None:
+    svc, _ = _make_service(tmp_path, _base_handlers())
+    listed = svc.get_weigh_ins(limit=10)
+    assert listed["count"] == 1
+    assert listed["weigh_ins"][0]["id"] == "wi-100"
+
+    # Prepare & commit create.
+    prep = svc.prepare_weigh_in(weight=83.1, body_fat_percent=14.9, taken_at="2026-12-02", notes="Withings")
+    assert prep["confirm_token"].startswith("wwin_")
+    assert prep["preview"]["action"] == "create"
+
+    # Cross-token fencing: wodup_commit_wod_log must refuse a wwin_ token.
+    with pytest.raises(WodupError) as cross_exc:
+        svc.commit_wod_log(confirm_token=prep["confirm_token"])
+    assert cross_exc.value.code == "confirm_token_expired"
+
+    receipt = svc.commit_weigh_in(confirm_token=prep["confirm_token"])
+    assert receipt["status"] == "created"
+    assert receipt["weigh_in"]["id"] == "wi-new-1"
+    assert receipt["weigh_in"]["weight"] == 83.1
+    assert receipt["weigh_in"]["weight_unit"] == "kg"
+    assert receipt["weigh_in"]["measurement_unit"] == "cm"
+
+    # Replay is idempotent.
+    replay = svc.commit_weigh_in(confirm_token=prep["confirm_token"])
+    assert replay["replayed"] is True
+    assert replay["weigh_in"]["id"] == "wi-new-1"
+
+    # Update preserves untouched fields (bodyFatPercent, waist, notes, takenAt).
+    prep_upd = svc.prepare_weigh_in(weight=82.0, existing_weigh_in_id="wi-100")
+    assert prep_upd["preview"]["action"] == "update"
+    upd_receipt = svc.commit_weigh_in(confirm_token=prep_upd["confirm_token"])
+    assert upd_receipt["status"] == "updated"
+    assert upd_receipt["weigh_in"]["weight"] == 82.0
+    assert upd_receipt["weigh_in"]["body_fat_percent"] == 15.2
+    assert upd_receipt["weigh_in"]["waist"] == 84.0
+    assert upd_receipt["weigh_in"]["notes"] == "Morning scale"
+
+    # Null mutation payload -> outcome_unknown.
+    h_null = _base_handlers()
+    h_null["CreateWeighIn"] = lambda _v: {"createWeighIn": None}
+    svc_null, _ = _make_service(tmp_path / "null_wi", h_null)
+    p_null = svc_null.prepare_weigh_in(weight=81.0)
+    r_null = svc_null.commit_weigh_in(confirm_token=p_null["confirm_token"])
+    assert r_null["status"] == "outcome_unknown"
+    assert r_null["error"]["code"] == "outcome_unknown"
+
+
+def test_create_and_update_serialize_details_as_json_string_and_support_timed_holds(tmp_path: Path) -> None:
+    captured: list[tuple[str, dict[str, Any]]] = []
+    handlers = _base_handlers()
+    orig_create = handlers["CreateStrengthResult"]
+    orig_update = handlers["UpdateStrengthResult"]
+
+    def _cap_create(v: dict[str, Any]) -> dict[str, Any]:
+        captured.append(("create", v))
+        # WodUp Absinthe Json! scalar requires a JSON-encoded string, never a raw dict.
+        assert isinstance(v["input"]["result"]["details"], str)
+        return orig_create(v)
+
+    def _cap_update(v: dict[str, Any]) -> dict[str, Any]:
+        captured.append(("update", v))
+        assert isinstance(v["input"]["patch"]["details"], str)
+        return orig_update(v)
+
+    handlers["CreateStrengthResult"] = _cap_create
+    handlers["UpdateStrengthResult"] = _cap_update
+    svc, _ = _make_service(tmp_path, handlers)
+
+    # Timed-hold sets (e.g. planks: duration + optional load)
+    prep = svc.prepare_wod_log(
+        wod_id="wod-701",
+        entries=[
+            {
+                "component": "A1",
+                "sets": [
+                    {"duration": 45, "duration_unit": "seconds", "load": 0},
+                    {"duration": 45, "load": 5},
+                ],
+            }
+        ],
+    )
+    assert "45s, 45s@5kg" in prep["summary"]
+    receipt = svc.commit_wod_log(confirm_token=prep["confirm_token"])
+    assert receipt["committed_count"] == 1
+    assert captured[0][0] == "create"
+    decoded = json.loads(captured[0][1]["input"]["result"]["details"])
+    assert decoded["sets"] == [
+        {"duration": 45, "durationUnit": "seconds", "load": 0, "loadUnit": "kg", "movementId": 2},
+        {"duration": 45, "durationUnit": "seconds", "load": 5, "loadUnit": "kg", "movementId": 2},
+    ]
+
+    # Passing both reps and duration (or neither) is rejected cleanly.
+    with pytest.raises(WodupError) as both_exc:
+        svc.prepare_wod_log(
+            wod_id="wod-701",
+            entries=[{"component": "A1", "sets": [{"reps": 6, "duration": 30, "load": 10}]}],
+        )
+    assert both_exc.value.code == "invalid_argument"
+    with pytest.raises(WodupError) as neither_exc:
+        svc.prepare_wod_log(wod_id="wod-701", entries=[{"component": "A1", "sets": [{"load": 10}]}])
+    assert neither_exc.value.code == "invalid_argument"
+
+
+def test_weigh_in_crash_recovery_post_claim_freeze_and_eviction_pinning(tmp_path: Path) -> None:
+    # 1. Crashed in_progress weigh-in hold recovers as outcome_unknown receipt and is pinned against eviction.
+    ledger = WriteLedger(tmp_path / "people" / "local", daily_cap=200)
+    wi_tok, _ = ledger.store_prepared(
+        person_id="local",
+        session_id="sid-1",
+        session_generation=1,
+        provider_user_id="user-101",
+        wod_id="weigh_in:new",
+        payload_hash="hw1",
+        preview={},
+        prepared_entries=[{"action": "create"}],
+        kind="weigh_in",
+        token_prefix="wwin_",
+        now=100.0,
+    )
+    mode, _ = ledger.claim_for_commit(
+        token=wi_tok,
+        person_id="local",
+        session_id="sid-1",
+        session_generation=1,
+        provider_user_id="user-101",
+        expected_kind="weigh_in",
+        now=101.0,
+    )
+    assert mode == "execute"
+    raw = json.loads(ledger.path.read_text(encoding="utf-8"))
+    for rec in raw["tokens"].values():
+        rec["owner_instance"] = "dead-instance"
+    ledger.path.write_text(json.dumps(raw), encoding="utf-8")
+
+    replay_mode, rec_receipt = ledger.claim_for_commit(
+        token=wi_tok,
+        person_id="local",
+        session_id="sid-1",
+        session_generation=1,
+        provider_user_id="user-101",
+        expected_kind="weigh_in",
+        now=102.0,
+    )
+    assert replay_mode == "replay"
+    assert rec_receipt["status"] == "outcome_unknown"
+    assert rec_receipt["error"]["retryable"] is False
+
+    # Flood ledger past MAX_LEDGER_RECORDS -> weigh_in outcome_unknown receipt must NOT be evicted.
+    for i in range(110):
+        ledger.store_prepared(
+            person_id="local",
+            session_id="sid-1",
+            session_generation=1,
+            provider_user_id="user-101",
+            wod_id=f"wod-{i}",
+            payload_hash=f"h-{i}",
+            preview={},
+            prepared_entries=[{"wod_component_id": "c1", "action": "create"}],
+            now=200.0 + i,
+        )
+    still_mode, still_rec = ledger.claim_for_commit(
+        token=wi_tok,
+        person_id="local",
+        session_id="sid-1",
+        session_generation=1,
+        provider_user_id="user-101",
+        expected_kind="weigh_in",
+        now=500.0,
+    )
+    assert still_mode == "replay"
+    assert still_rec["status"] == "outcome_unknown"
+
+    # 2. Post-claim disconnect in commit_weigh_in records failed (NOT outcome_unknown) since no mutation ran.
+    flag = {"value": False}
+    svc, _ = _make_service(tmp_path / "post_claim", _base_handlers(), disconnected_flag=flag)
+    prep = svc.prepare_weigh_in(weight=82.0)
+
+    orig_claim = svc._write_ledger.claim_for_commit
+
+    def _claim_then_disconnect(**kwargs: Any) -> tuple[str, dict[str, Any]]:
+        res = orig_claim(**kwargs)
+        flag["value"] = True
+        return res
+
+    svc._write_ledger.claim_for_commit = _claim_then_disconnect  # type: ignore[method-assign]
+    r = svc.commit_weigh_in(confirm_token=prep["confirm_token"])
+    assert r["status"] == "failed"
+    assert r["error"]["code"] == "connection_disconnected"

@@ -9,11 +9,10 @@ PRs, movement progression, and confirmed Strength WOD logging over WodUp's Graph
 - Reads your completed workouts, scores, scaling, RPE, PRs, and notes.
 - Reads today's and upcoming programmed WODs across your subscribed gyms.
 - Reads your strength PRs, heaviest loads, movement stats, and per-movement history.
-- Optionally logs or updates **Strength** WOD sets/reps/loads via a two-step
-  `prepare -> confirm_token -> commit` flow (disabled by default; enable with
-  `WODUP_WRITES_ENABLED=1`, pause anytime with `wodup-mcp freeze`).
-- **Never** deletes workouts/results, modifies body measurements, or touches
-  gym memberships or billing.
+- Optionally logs or updates **Strength** WOD sets/reps/holds/loads and **weigh-ins**
+  (bodyweight, body fat %, circumferences) via a two-step `prepare -> confirm_token -> commit`
+  flow (disabled by default; enable with `WODUP_WRITES_ENABLED=1`, pause anytime with `wodup-mcp freeze`).
+- **Never** deletes workouts, results, or weigh-ins, or touches gym memberships or billing.
 - **Never** stores your WodUp password or automates sign-in: humans sign in
   themselves via `wodup-mcp login` (local) or the hosted `signin-window`
   Connections page.
@@ -43,6 +42,9 @@ Read tools are **R0 read-only**; Strength WOD logging uses **R2 prepare + confir
 | `wodup_get_movement_history` | R0 read | Search a movement and retrieve your chronological logged results for progression analysis |
 | `wodup_prepare_wod_log` | R0 read | Validate Strength WOD sets/loads, show diff & prior best, mint a 10-minute `confirm_token` (no write) |
 | `wodup_commit_wod_log` | R2 write | Commit a prepared Strength WOD log using a single-use `confirm_token` (requires `WODUP_WRITES_ENABLED=1`) |
+| `wodup_get_weigh_ins` | R0 read | Read logged bodyweight, body fat %, and circumference measurements |
+| `wodup_prepare_weigh_in` | R0 read | Validate bodyweight/biometrics, preview against latest weigh-in, mint a 10-minute `confirm_token` |
+| `wodup_commit_weigh_in` | R2 write | Commit a prepared weigh-in create/update using a single-use `confirm_token` (requires `WODUP_WRITES_ENABLED=1`) |
 
 ## Documentation
 
@@ -53,5 +55,5 @@ Read tools are **R0 read-only**; Strength WOD logging uses **R2 prepare + confir
 ## Provider terms & limits
 
 Use `wodup-mcp` only on your own WodUp account at human pace. Requests are
-paced (~1 req/s), budgeted per UTC day, and paused automatically on 429/403/5xx
+paced (burst 2, 0.5s refill), budgeted per UTC day, and paused automatically on 429/403/5xx
 pushback.

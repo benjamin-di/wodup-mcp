@@ -44,13 +44,13 @@ NEXT_STEP: dict[str, str] = {
     ),
     "over_cap": "Today's WodUp write cap is reached. It resets at 00:00 UTC.",
     "confirm_token_expired": (
-        "This confirm_token is unknown, expired, or belongs to another account. Call wodup_prepare_wod_log again "
-        "to generate a fresh preview."
+        "This confirm_token is unknown, expired, or belongs to another account or tool. Call wodup_prepare_wod_log "
+        "or wodup_prepare_weigh_in again to generate a fresh preview."
     ),
-    "rejected": "WodUp rejected the workout result. Check the preview and arguments before trying again.",
+    "rejected": "WodUp rejected the submission. Check the preview and arguments before trying again.",
     "outcome_unknown": (
         "The write timed out or lost connection after submission. Do not retry blindly — call wodup_get_workout "
-        "to check whether WodUp recorded the result first."
+        "or wodup_get_weigh_ins to check whether WodUp recorded the change first."
     ),
     "internal_error": "wodup-mcp failed unexpectedly. Retry once; if it repeats, tell the operator.",
 }

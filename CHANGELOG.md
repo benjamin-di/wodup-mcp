@@ -2,6 +2,31 @@
 
 All notable changes to `wodup-mcp` are documented here.
 
+## [0.3.0] - 2026-12-02
+
+### Fixed
+- Serialize `ResultInput.details` as a JSON string for WodUp's Absinthe `Json!`
+  scalar on both `CreateStrengthResult` and `UpdateStrengthResult` (fixes
+  `rejected` validation failures on live WodUp commits).
+- Support timed-hold Strength sets (`duration` + `duration_unit` with optional
+  `load`, e.g. planks) alongside rep-based sets.
+- Log sanitized GraphQL rejection error keys server-side in `site.py` without
+  exposing raw provider text to the model.
+
+### Added
+- Bodyweight and biometrics (`WeighIn`) support: `wodup_get_weigh_ins` (R0 read),
+  `wodup_prepare_weigh_in` (R0 preview + 10m `wwin_` `confirm_token`), and
+  `wodup_commit_weigh_in` (R2 `CreateWeighIn` / `UpdateWeighIn`) with kind-fenced
+  tokens, full-merge update preservation, and durable audit logging.
+
+### Changed
+- Combined `PrepareWodLogContext` GraphQL query cuts `wodup_prepare_wod_log` from
+  3 sequential requests to 1 (~18x faster on live WodUp).
+- Persistent per-account HTTP/1.1 `httpx.Client` with explicit per-request
+  `Cookie:` header and cleared jar eliminates ~550ms TCP/TLS setup per call.
+- Token-bucket pacing (`burst=2`, `refill=0.5s`) and skip of `_logged_movements()`
+  on numeric movement IDs while keeping strict 429/403/5xx circuit breakers.
+
 ## [0.2.0] - 2026-12-02
 
 ### Added

@@ -13,17 +13,20 @@ from wodup_mcp.errors import ACTION, NEXT_STEP, WodupError
 from wodup_mcp.server import INSTRUCTIONS, build_server
 
 EXPECTED_TOOLS = [
+    "wodup_commit_weigh_in",
     "wodup_commit_wod_log",
     "wodup_connect",
     "wodup_get_movement_history",
     "wodup_get_prs",
     "wodup_get_schedule",
     "wodup_get_timeline",
+    "wodup_get_weigh_ins",
     "wodup_get_workout",
+    "wodup_prepare_weigh_in",
     "wodup_prepare_wod_log",
     "wodup_status",
 ]
-SURFACE_BYTES_CEILING = 24_000
+SURFACE_BYTES_CEILING = 32_000
 ROOT_COMBINATORS = {"oneOf", "anyOf", "allOf", "not", "if"}
 ALLOWED_ACTIONS = {
     "retry_later",
@@ -54,7 +57,7 @@ def test_tool_surface_snapshot_annotations_and_budget(tmp_path: Path) -> None:
         assert tool["name"].startswith("wodup_")
         assert len(tool["name"]) <= 64
         ann = tool.get("annotations") or {}
-        if tool["name"] == "wodup_commit_wod_log":
+        if tool["name"] in {"wodup_commit_wod_log", "wodup_commit_weigh_in"}:
             assert ann.get("readOnlyHint") is False
             assert ann.get("destructiveHint") is True
             assert ann.get("idempotentHint") is True

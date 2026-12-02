@@ -308,6 +308,30 @@ class FakeBackend:
             "AthletePrsAndStats": PRS_DATA,
             "SearchMovements": SEARCH_MOVEMENTS_DATA,
             "MovementHistory": MOVEMENT_HISTORY_DATA,
+            "WeighIns": {
+                "currentUser": {
+                    "id": "user-101",
+                    "timeZone": "Asia/Hong_Kong",
+                    "unitDefaults": {"load": "kg", "distance": "meters", "height": "cm"},
+                    "weighIns": [
+                        {
+                            "id": "wi-100",
+                            "takenAt": "2026-11-15T07:30:00Z",
+                            "weight": 82.5,
+                            "weightUnit": "kg",
+                            "bodyFatPercent": 15.2,
+                            "waist": 84.0,
+                            "chest": None,
+                            "arm": None,
+                            "thigh": None,
+                            "hip": None,
+                            "measurementUnit": "cm",
+                            "timeZone": "Asia/Hong_Kong",
+                            "notes": "Morning scale",
+                        }
+                    ],
+                }
+            },
             "ResultDetail": {
                 "result": {
                     "id": "res-901",
@@ -337,6 +361,15 @@ class FakeBackend:
 
     def execute(self, operation_name: str, variables: dict[str, Any] | None = None) -> dict[str, Any]:
         self.calls.append((operation_name, variables))
+        if operation_name == "PrepareWodLogContext" and operation_name not in self._responses:
+            wod_resp = self._responses["WodDetail"]
+            prof_resp = self._responses["CurrentUserProfile"]
+            prs_resp = self._responses["AthletePrsAndStats"]
+            user = {
+                **(prof_resp.get("currentUser") or {}),
+                "heaviestLoadStats": (prs_resp.get("currentUser") or {}).get("heaviestLoadStats") or [],
+            }
+            return {"wod": wod_resp.get("wod"), "currentUser": user}
         return self._responses[operation_name]
 
     def execute_mutation(self, operation_name: str, variables: dict[str, Any]) -> dict[str, Any]:
@@ -367,4 +400,15 @@ class FakeBackend:
                     }
                 }
             }
+        if operation_name == "CreateWeighIn":
+            wi = dict(((variables.get("input") or {}).get("weighIn")) or {})
+            created = {"id": f"wi-new-{len(self.mutations)}", **wi}
+            existing = list((self._responses["WeighIns"]["currentUser"].get("weighIns")) or [])
+            return {"createWeighIn": {"currentUser": {"id": "user-101", "weighIns": [created, *existing]}}}
+        if operation_name == "UpdateWeighIn":
+            inp = variables.get("input") or {}
+            wid = str(inp.get("weighInId") or "wi-100")
+            patch = dict(inp.get("patch") or {})
+            updated = {"id": wid, **patch}
+            return {"updateWeighIn": {"currentUser": {"id": "user-101", "weighIns": [updated]}}}
         raise KeyError(operation_name)

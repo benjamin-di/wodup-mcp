@@ -216,7 +216,7 @@ def test_e2e_streamable_http_all_seven_tools_and_isolation(tmp_path: Path) -> No
             == 403
         )
 
-        # tools/list exposes all 9 tools (7 read/link + 2 R2 Strength WOD log prepare/commit).
+        # tools/list exposes all 12 tools (7 read/link + 2 R2 Strength WOD + 3 WeighIn read/R2).
         tl = _rpc(client, alice_headers, "tools/list")
         assert [t["name"] for t in tl["result"]["tools"]] == [
             "wodup_status",
@@ -228,6 +228,9 @@ def test_e2e_streamable_http_all_seven_tools_and_isolation(tmp_path: Path) -> No
             "wodup_get_movement_history",
             "wodup_prepare_wod_log",
             "wodup_commit_wod_log",
+            "wodup_get_weigh_ins",
+            "wodup_prepare_weigh_in",
+            "wodup_commit_weigh_in",
         ]
 
         # 1. wodup_status(check=True)
@@ -677,7 +680,8 @@ def test_e2e_r2_strength_wod_prepare_commit_idempotency_and_guards(tmp_path: Pat
         assert len(backends["alice"].mutations) == 1
         mut_op, mut_vars = backends["alice"].mutations[0]
         assert mut_op == "CreateStrengthResult"
-        assert mut_vars["input"]["result"]["details"]["sets"][0]["movementId"] == 2
+        assert isinstance(mut_vars["input"]["result"]["details"], str)
+        assert json.loads(mut_vars["input"]["result"]["details"])["sets"][0]["movementId"] == 2
 
         # Replaying same confirm_token returns recorded receipt WITHOUT a second mutation.
         replayed = _unwrap_tool(
@@ -741,7 +745,8 @@ def test_e2e_r2_strength_wod_prepare_commit_idempotency_and_guards(tmp_path: Pat
         assert patch["doneAt"] == "2026-12-03T07:30:00Z"
         assert patch["notes"] == "Original private note"
         assert patch["perceivedExertion"] == 8
-        assert patch["details"]["rest"] == {"type": "fixed", "seconds": 120}
+        assert isinstance(patch["details"], str)
+        assert json.loads(patch["details"])["rest"] == {"type": "fixed", "seconds": 120}
 
         # Operator freeze immediately blocks further prepares/commits.
         settings_on.freeze_path.write_text("frozen\n", encoding="utf-8")
@@ -763,3 +768,64 @@ def test_e2e_r2_strength_wod_prepare_commit_idempotency_and_guards(tmp_path: Pat
         )
         assert frozen["_isError"] is True
         assert frozen["payload"]["error"]["code"] == "write_disabled"
+
+
+@pytest.mark.surface("tools:wodup_get_weigh_ins")
+@pytest.mark.surface("tools:wodup_prepare_weigh_in")
+@pytest.mark.surface("tools:wodup_commit_weigh_in")
+def test_e2e_weigh_ins_read_prepare_commit_and_update(tmp_path: Path) -> None:
+    """Real loopback uvicorn E2E for R0 weigh-in read + R2 prepare -> commit create & update."""
+    token = "b" * 40
+    backends: dict[str, FakeBackend] = {}
+
+    def _factory(pid: str, _sess: Any, _state: Any) -> FakeBackend:
+        b = FakeBackend()
+        backends[pid] = b
+        return b
+
+    settings = Settings(
+        state_dir=tmp_path / "wi",
+        session_key=os.urandom(32),
+        trusted_person_header="x-fleet-person",
+        allowed_hosts=("127.0.0.1:*", "mcp.example.com"),
+        writes_enabled=True,
+    )
+    accts = Accounts(settings, backend_factory=_factory)
+    assert accts.publish_session("alice", user_agent="UA", cookies=SAMPLE_COOKIE)
+    app = build_http_app(settings, accounts=accts, env={"MCP_BEARER_TOKEN": token})
+    alice_h = {
+        "Host": "mcp.example.com",
+        "Authorization": f"Bearer {token}",
+        "X-Fleet-Person": "alice",
+        "Accept": "application/json, text/event-stream",
+        "Content-Type": "application/json",
+    }
+    with _live_server(app) as url, httpx.Client(base_url=url, timeout=10.0) as client:
+        listed = _unwrap_tool(_rpc(client, alice_h, "tools/call", {"name": "wodup_get_weigh_ins", "arguments": {}}))
+        assert listed["count"] == 1
+        assert listed["weigh_ins"][0]["id"] == "wi-100"
+
+        prep = _unwrap_tool(
+            _rpc(
+                client,
+                alice_h,
+                "tools/call",
+                {
+                    "name": "wodup_prepare_weigh_in",
+                    "arguments": {"weight": 83.4, "body_fat_percent": 14.7, "notes": "Withings"},
+                },
+            )
+        )
+        assert prep["confirm_token"].startswith("wwin_")
+        committed = _unwrap_tool(
+            _rpc(
+                client,
+                alice_h,
+                "tools/call",
+                {"name": "wodup_commit_weigh_in", "arguments": {"confirm_token": prep["confirm_token"]}},
+            )
+        )
+        assert committed["status"] == "created"
+        assert committed["weigh_in"]["weight"] == 83.4
+        assert len(backends["alice"].mutations) == 1
+        assert backends["alice"].mutations[0][0] == "CreateWeighIn"

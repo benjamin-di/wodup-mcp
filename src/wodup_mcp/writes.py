@@ -35,9 +35,21 @@ MAX_ENTRIES_PER_LOG = 20
 MAX_SETS_PER_ENTRY = 30
 MAX_LEDGER_RECORDS = 100
 VALID_LOAD_UNITS = frozenset({"kg", "lb"})
+VALID_DURATION_UNITS = frozenset({"seconds", "minutes"})
+VALID_MEASUREMENT_UNITS = frozenset({"cm", "in"})
 VALID_SCALING = frozenset({"rx", "scaled"})
 VALID_VISIBILITY = frozenset({"PROGRAM_COACHES", "COACHES", "GYMS", "PRIVATE"})
 DEFAULT_VISIBILITY = "PROGRAM_COACHES"
+
+WEIGH_IN_BOUNDS: dict[str, tuple[str, float, float]] = {
+    "weight": ("weight", 20.0, 400.0),
+    "body_fat_percent": ("bodyFatPercent", 1.0, 75.0),
+    "waist": ("waist", 5.0, 250.0),
+    "chest": ("chest", 5.0, 250.0),
+    "arm": ("arm", 5.0, 250.0),
+    "thigh": ("thigh", 5.0, 250.0),
+    "hip": ("hip", 5.0, 250.0),
+}
 
 # Per-process opaque instance identifier used to detect abandoned in_progress holds after a crash/restart.
 PROCESS_INSTANCE_ID = uuid.uuid4().hex
@@ -126,18 +138,40 @@ def _validate_sets(raw_sets: Any, *, default_unit: str, movement_id: int) -> lis
     normalized: list[dict[str, Any]] = []
     for idx, item in enumerate(raw_sets, 1):
         if not isinstance(item, dict):
-            raise invalid(f"sets[{idx}] must be an object with reps and load")
+            raise invalid(f"sets[{idx}] must be an object with reps or duration")
         reps = item.get("reps")
+        duration = item.get("duration")
+        if (reps is None) == (duration is None):
+            raise invalid(f"sets[{idx}] must provide either reps or duration (not both)")
         load = item.get("load")
-        if isinstance(reps, bool) or not isinstance(reps, int) or not 1 <= reps <= 1000:
-            raise invalid(f"sets[{idx}].reps must be an integer between 1 and 1000")
+        if load is None:
+            load = 0
         if isinstance(load, bool) or not isinstance(load, (int, float)) or not 0 <= float(load) <= 2000:
             raise invalid(f"sets[{idx}].load must be a number between 0 and 2000")
         unit = str(item.get("load_unit") or default_unit).strip().lower()
         if unit not in VALID_LOAD_UNITS:
             raise invalid(f"sets[{idx}].load_unit must be 'kg' or 'lb'")
         load_val: int | float = int(load) if float(load).is_integer() else round(float(load), 3)
-        normalized.append({"load": load_val, "loadUnit": unit, "movementId": movement_id, "reps": reps})
+        if reps is not None:
+            if isinstance(reps, bool) or not isinstance(reps, int) or not 1 <= reps <= 1000:
+                raise invalid(f"sets[{idx}].reps must be an integer between 1 and 1000")
+            normalized.append({"load": load_val, "loadUnit": unit, "movementId": movement_id, "reps": reps})
+        else:
+            if isinstance(duration, bool) or not isinstance(duration, (int, float)) or not 1 <= float(duration) <= 7200:
+                raise invalid(f"sets[{idx}].duration must be a number between 1 and 7200")
+            dur_unit = str(item.get("duration_unit") or "seconds").strip().lower()
+            if dur_unit not in VALID_DURATION_UNITS:
+                raise invalid(f"sets[{idx}].duration_unit must be 'seconds' or 'minutes'")
+            dur_val: int | float = int(duration) if float(duration).is_integer() else round(float(duration), 2)
+            normalized.append(
+                {
+                    "duration": dur_val,
+                    "durationUnit": dur_unit,
+                    "load": load_val,
+                    "loadUnit": unit,
+                    "movementId": movement_id,
+                }
+            )
     return normalized
 
 
@@ -175,6 +209,7 @@ class WriteLedger:
                 if isinstance(v, dict)
                 and (
                     v.get("state") == "in_progress"
+                    or _as_dict(v.get("receipt")).get("status") == "outcome_unknown"
                     or any(
                         isinstance(o, dict) and o.get("status") == "outcome_unknown"
                         for o in _as_list(_as_dict(v.get("receipt")).get("outcomes"))
@@ -228,10 +263,12 @@ class WriteLedger:
         preview: dict[str, Any],
         prepared_entries: list[dict[str, Any]],
         session_id: str = "",
+        kind: str = "wod_log",
+        token_prefix: str = "wlog_",
         now: float | None = None,
     ) -> tuple[str, str]:
         ts = time.time() if now is None else now
-        token = "wlog_" + secrets.token_urlsafe(24)
+        token = token_prefix + secrets.token_urlsafe(24)
         thash = _token_hash(token)
         expires_at = ts + TOKEN_TTL_SECONDS
         expires_iso = datetime.fromtimestamp(expires_at, tz=UTC).isoformat().replace("+00:00", "Z")
@@ -240,6 +277,7 @@ class WriteLedger:
             self._roll_day(data)
             tokens = data.setdefault("tokens", {})
             tokens[thash] = {
+                "kind": kind,
                 "person_id": person_id,
                 "session_id": session_id,
                 "session_generation": session_generation,
@@ -266,6 +304,7 @@ class WriteLedger:
         session_generation: int,
         provider_user_id: str | None,
         session_id: str = "",
+        expected_kind: str = "wod_log",
         now: float | None = None,
     ) -> tuple[str, dict[str, Any]]:
         """Atomically validate and mark intent ``in_progress`` before any provider I/O.
@@ -283,6 +322,9 @@ class WriteLedger:
             rec = tokens.get(thash)
             if not isinstance(rec, dict) or rec.get("person_id") != person_id:
                 raise WodupError("confirm_token_expired")
+            rec_kind = str(rec.get("kind") or "wod_log")
+            if rec_kind != expected_kind:
+                raise WodupError("confirm_token_expired", log_detail=f"token kind mismatch: {rec_kind}")
             state = str(rec.get("state") or "")
             if state == "committed" and isinstance(rec.get("receipt"), dict):
                 return "replay", dict(rec["receipt"])
@@ -291,6 +333,20 @@ class WriteLedger:
                 if owner_instance == PROCESS_INSTANCE_ID:
                     raise WodupError("busy", log_detail="commit already in progress for confirm_token")
                 # Abandoned by a crashed/restarted process -> finalize as non-retryable outcome_unknown receipt.
+                if rec_kind == "weigh_in":
+                    first_entry = _as_dict(_as_list(rec.get("entries"))[0]) if _as_list(rec.get("entries")) else {}
+                    recovered_wi: dict[str, Any] = {
+                        "action": str(first_entry.get("action") or "create"),
+                        "replayed": True,
+                        "status": "outcome_unknown",
+                        "weigh_in": None,
+                        "error": WodupError("outcome_unknown").payload(),
+                    }
+                    rec["state"] = "committed"
+                    rec["finished_at"] = _utc_now_iso()
+                    rec["receipt"] = recovered_wi
+                    self._write_unlocked(data)
+                    return "replay", recovered_wi
                 recorded = list(_as_list(rec.get("partial_outcomes")))
                 entries = list(_as_list(rec.get("entries")))
                 done_comp_ids = {str(_as_dict(o).get("wod_component_id") or "") for o in recorded}
@@ -379,7 +435,13 @@ def build_update_patch(existing: dict[str, Any], entry_spec: dict[str, Any]) -> 
     """
     overrides = _as_dict(entry_spec.get("explicit_overrides"))
     base_input = _as_dict(entry_spec.get("result_input"))
-    existing_details = dict(_as_dict(existing.get("details")))
+    raw_existing_details = existing.get("details")
+    if isinstance(raw_existing_details, str):
+        try:
+            raw_existing_details = json.loads(raw_existing_details)
+        except ValueError:
+            raw_existing_details = {}
+    existing_details = dict(_as_dict(raw_existing_details))
     new_sets = _as_dict(base_input.get("details")).get("sets")
     merged_details = {**existing_details, "sets": new_sets}
     if "rest" not in merged_details:
@@ -432,10 +494,19 @@ def prior_loads_by_movement(prs_data: dict[str, Any]) -> dict[int, dict[str, Any
     return out
 
 
+def _format_set(s: dict[str, Any]) -> str:
+    if "duration" in s:
+        u = "s" if s.get("durationUnit") == "seconds" else "m"
+        load = s.get("load")
+        load_note = f"@{load}{s.get('loadUnit', 'kg')}" if load else ""
+        return f"{s['duration']}{u}{load_note}"
+    return f"{s['reps']}x{s['load']}{s['loadUnit']}"
+
+
 def format_preview_text(wod_name: str, wod_id: str, done_on: str, visibility: str, items: list[dict[str, Any]]) -> str:
     lines = [f"Prepared WodUp log for {wod_name} (wod_id={wod_id}, date={done_on}, visibility={visibility}):"]
     for item in items:
-        sets_str = ", ".join(f"{s['reps']}x{s['load']}{s['loadUnit']}" for s in item["sets"])
+        sets_str = ", ".join(_format_set(s) for s in item["sets"])
         prior = item.get("prior_best")
         prior_note = f" | prior best: {prior['reps']}x{prior['load']}{prior['load_unit']}" if prior else ""
         scaling_label = item.get("scaling") or "unchanged"
@@ -449,3 +520,148 @@ def format_preview_text(wod_name: str, wod_id: str, done_on: str, visibility: st
 
 def wod_preview_url(wod_id: str) -> str | None:
     return wod_url(wod_id)
+
+
+def parse_taken_at(raw: str | None) -> str:
+    if raw is None:
+        return _utc_now_iso()
+    text = raw.strip()
+    if not text:
+        raise invalid("taken_at must be an ISO-8601 date (YYYY-MM-DD) or timestamp")
+    if len(text) == 10:
+        try:
+            dt = datetime.fromisoformat(text + "T00:00:00+00:00")
+        except ValueError:
+            raise invalid("taken_at must be an ISO-8601 date (YYYY-MM-DD) or timestamp") from None
+        return dt.astimezone(UTC).isoformat().replace("+00:00", "Z")
+    norm = text[:-1] + "+00:00" if text.endswith(("Z", "z")) else text
+    try:
+        dt = datetime.fromisoformat(norm)
+    except ValueError:
+        raise invalid("taken_at must be an ISO-8601 date (YYYY-MM-DD) or timestamp") from None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+def validate_weigh_in_fields(
+    *,
+    measurements: dict[str, float | None],
+    weight_unit: str | None,
+    measurement_unit: str | None,
+    default_weight_unit: str,
+    default_measurement_unit: str,
+    taken_at: str | None,
+    time_zone: str,
+    notes: str | None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Validate weigh-in inputs and return ``(create_params, explicit_overrides)``."""
+    gql_values: dict[str, Any] = {}
+    explicit: dict[str, Any] = {}
+    has_metric = False
+    for py_key, (gql_key, lo, hi) in WEIGH_IN_BOUNDS.items():
+        val = measurements.get(py_key)
+        if val is None:
+            continue
+        if isinstance(val, bool) or not isinstance(val, (int, float)) or not lo <= float(val) <= hi:
+            raise invalid(f"{py_key} must be a number between {lo:g} and {hi:g}")
+        rounded = round(float(val), 2)
+        gql_values[gql_key] = rounded
+        explicit[gql_key] = rounded
+        has_metric = True
+    if not has_metric:
+        raise invalid(
+            "At least one measurement (weight, body_fat_percent, waist, chest, arm, thigh, or hip) is required"
+        )
+
+    w_unit = (weight_unit or default_weight_unit).strip().lower()
+    if w_unit not in VALID_LOAD_UNITS:
+        raise invalid("weight_unit must be 'kg' or 'lb'")
+    m_unit = (measurement_unit or default_measurement_unit).strip().lower()
+    if m_unit not in VALID_MEASUREMENT_UNITS:
+        raise invalid("measurement_unit must be 'cm' or 'in'")
+    if weight_unit is not None:
+        explicit["weightUnit"] = w_unit
+    if measurement_unit is not None:
+        explicit["measurementUnit"] = m_unit
+
+    taken_iso = parse_taken_at(taken_at)
+    if taken_at is not None:
+        explicit["takenAt"] = taken_iso
+
+    if notes is not None:
+        if not isinstance(notes, str) or len(notes) > 500:
+            raise invalid("notes must be a string up to 500 characters")
+        cleaned = clean_text(notes, max_len=500)
+        gql_values["notes"] = cleaned
+        explicit["notes"] = cleaned
+
+    create_params: dict[str, Any] = {
+        **gql_values,
+        "weightUnit": w_unit,
+        "measurementUnit": m_unit,
+        "takenAt": taken_iso,
+        "timeZone": time_zone or "UTC",
+    }
+    return create_params, explicit
+
+
+def build_weigh_in_update_patch(
+    existing: dict[str, Any],
+    explicit_overrides: dict[str, Any],
+    *,
+    defaults: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Preserve untouched fields on ``UpdateWeighInParams`` unless explicitly overridden."""
+    fallback = defaults or {}
+    patch: dict[str, Any] = {}
+    for key in (
+        "weight",
+        "weightUnit",
+        "bodyFatPercent",
+        "waist",
+        "chest",
+        "arm",
+        "thigh",
+        "hip",
+        "measurementUnit",
+        "takenAt",
+        "timeZone",
+        "notes",
+    ):
+        if key in explicit_overrides:
+            patch[key] = explicit_overrides[key]
+        elif existing.get(key) is not None:
+            patch[key] = existing[key]
+        elif key in ("weightUnit", "measurementUnit", "timeZone") and fallback.get(key) is not None:
+            patch[key] = fallback[key]
+    return patch
+
+
+def format_weigh_in_preview(
+    *,
+    action: str,
+    params: dict[str, Any],
+    existing_id: str | None,
+    latest: dict[str, Any] | None,
+) -> str:
+    parts: list[str] = []
+    if params.get("weight") is not None:
+        parts.append(f"weight={params['weight']}{params.get('weightUnit', 'kg')}")
+    if params.get("bodyFatPercent") is not None:
+        parts.append(f"body_fat={params['bodyFatPercent']}%")
+    m_unit = params.get("measurementUnit", "cm")
+    for k in ("waist", "chest", "arm", "thigh", "hip"):
+        if params.get(k) is not None:
+            parts.append(f"{k}={params[k]}{m_unit}")
+    metrics_str = ", ".join(parts)
+    target = f"weigh_in_id={existing_id}" if existing_id else f"taken_at={params.get('takenAt')}"
+    lines = [f"Prepared WodUp weigh-in [{action.upper()}] ({target}): {metrics_str}"]
+    if latest and not existing_id:
+        prev_w = (
+            f"{latest.get('weight')}{latest.get('weight_unit') or ''}" if latest.get("weight") is not None else "n/a"
+        )
+        prev_bf = f", {latest.get('body_fat_percent')}% BF" if latest.get("body_fat_percent") is not None else ""
+        lines.append(f"Latest on WodUp: {prev_w}{prev_bf} ({latest.get('taken_at')})")
+    lines.append("Confirm with the user, then call wodup_commit_weigh_in(confirm_token=...) within 10 minutes.")
+    return "\n".join(lines)
