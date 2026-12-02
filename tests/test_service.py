@@ -9,7 +9,7 @@ from fixtures import SAMPLE_COOKIE, FakeBackend
 
 from wodup_mcp.config import Settings
 from wodup_mcp.errors import WodupError
-from wodup_mcp.graphql import clean_text
+from wodup_mcp.graphql import clean_text, wod_url
 from wodup_mcp.service import Accounts
 
 
@@ -46,14 +46,16 @@ def test_timeline_schedule_workout_prs_and_movement_history(tmp_path: Path) -> N
     tl = svc.get_timeline(start_date="2026-11-25", end_date="2026-12-01", response_format="detailed")
     assert tl["count"] == 1
     assert tl["workouts"][0]["coach_notes"] == "Focus on depth!"
-    assert tl["workouts"][0]["url"] == "https://www.wodup.com/wods/wod-501"
+    assert tl["workouts"][0]["url"] == "https://www.wodup.com/gyms/harbour-strength/wods/wod-501"
 
     sched = svc.get_schedule(start_date="2026-12-01", end_date="2026-12-07")
     assert sched["count"] == 1
     assert sched["wods"][0]["name"] == "Wednesday Conditioning"
+    assert sched["wods"][0]["url"] == "https://www.wodup.com/gyms/harbour-strength/wods/wod-502"
 
     detail = svc.get_workout(wod_id="wod-501")
     assert detail["wod_id"] == "wod-501"
+    assert detail["url"] == "https://www.wodup.com/gyms/harbour-strength/wods/wod-501"
     assert detail["components"][0]["name"] == "Back Squat"
 
     prs = svc.get_prs(movement="squat")
@@ -65,6 +67,7 @@ def test_timeline_schedule_workout_prs_and_movement_history(tmp_path: Path) -> N
     assert hist["movement"]["id"] == "mov-1"
     assert hist["strength_prs"][0]["load"] == 135.0
     assert hist["results"][0]["wod_id"] == "wod-501"
+    assert hist["results"][0]["url"] == "https://www.wodup.com/gyms/harbour-strength/wods/wod-501"
 
     # Unlogged movement falls back to SearchMovements and surfaces other_matches.
     pause_hist = svc.get_movement_history(movement="Pause Back Squat")
@@ -82,3 +85,13 @@ def test_date_range_and_id_validation(tmp_path: Path) -> None:
     with pytest.raises(WodupError) as exc2:
         svc.get_workout(wod_id="../bad/id")
     assert exc2.value.code == "invalid_argument"
+
+
+def test_wod_url_requires_valid_gym_slug_and_wod_id() -> None:
+    assert wod_url("wod-501", "harbour-strength") == "https://www.wodup.com/gyms/harbour-strength/wods/wod-501"
+    assert wod_url("wod-501", None) is None
+    assert wod_url("wod-501", "") is None
+    assert wod_url(None, "harbour-strength") is None
+    assert wod_url("wod-501", "../other") is None
+    assert wod_url("wod-501", "bad/slug") is None
+    assert wod_url("../bad", "harbour-strength") is None

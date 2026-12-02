@@ -262,6 +262,7 @@ class WriteLedger:
         payload_hash: str,
         preview: dict[str, Any],
         prepared_entries: list[dict[str, Any]],
+        gym_slug: str | None = None,
         session_id: str = "",
         kind: str = "wod_log",
         token_prefix: str = "wlog_",
@@ -283,6 +284,7 @@ class WriteLedger:
                 "session_generation": session_generation,
                 "provider_user_id": provider_user_id,
                 "wod_id": wod_id,
+                "gym_slug": gym_slug,
                 "payload_hash": payload_hash,
                 "created_at": ts,
                 "expires_at": expires_at,
@@ -366,7 +368,10 @@ class WriteLedger:
                         )
                 recovered_receipt: dict[str, Any] = {
                     "wod_id": str(rec.get("wod_id") or ""),
-                    "url": wod_preview_url(str(rec.get("wod_id") or "")),
+                    "url": wod_preview_url(
+                        str(rec.get("wod_id") or ""),
+                        clean_text(rec.get("gym_slug"), max_len=120),
+                    ),
                     "replayed": True,
                     "committed_count": sum(1 for o in recorded if o.get("status") in {"created", "updated"}),
                     "failed_count": sum(1 for o in recorded if o.get("status") not in {"created", "updated"}),
@@ -518,8 +523,8 @@ def format_preview_text(wod_name: str, wod_id: str, done_on: str, visibility: st
     return "\n".join(lines)
 
 
-def wod_preview_url(wod_id: str) -> str | None:
-    return wod_url(wod_id)
+def wod_preview_url(wod_id: str, gym_slug: str | None = None) -> str | None:
+    return wod_url(wod_id, gym_slug)
 
 
 def parse_taken_at(raw: str | None) -> str:

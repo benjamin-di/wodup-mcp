@@ -590,13 +590,14 @@ class WodupService:
                 )
 
             wod_name = clean_text(wod.get("name"), max_len=160) or wid
+            gym_slug = clean_text(gym.get("slug"), max_len=120)
             preview_vis = explicit_visibility or (
                 "existing (preserved on update)" if all(e["action"] == "update" for e in prepared_entries) else vis
             )
             preview = {
                 "wod_id": wid,
                 "wod_name": wod_name,
-                "url": wod_preview_url(wid),
+                "url": wod_preview_url(wid, gym_slug),
                 "done_on": effective_done_on,
                 "visibility": preview_vis,
                 "items": preview_items,
@@ -608,6 +609,7 @@ class WodupService:
                 session_generation=sess.generation,
                 provider_user_id=user_id,
                 wod_id=wid,
+                gym_slug=gym_slug,
                 payload_hash=_payload_hash(wid, prepared_entries),
                 preview=preview,
                 prepared_entries=prepared_entries,
@@ -647,6 +649,7 @@ class WodupService:
             return {**rec, "replayed": True}
 
         wod_id = str(rec["wod_id"])
+        gym_slug = clean_text(rec.get("gym_slug"), max_len=120)
         entries = list(rec.get("entries") or [])
         outcomes: list[dict[str, Any]] = []
         breaker_tripped = False
@@ -807,7 +810,7 @@ class WodupService:
                     )
             crash_receipt: dict[str, Any] = {
                 "wod_id": wod_id,
-                "url": wod_preview_url(wod_id),
+                "url": wod_preview_url(wod_id, gym_slug),
                 "replayed": False,
                 "committed_count": sum(1 for o in outcomes if o["status"] in {"created", "updated"}),
                 "failed_count": sum(1 for o in outcomes if o["status"] not in {"created", "updated"}),
@@ -834,7 +837,7 @@ class WodupService:
 
         receipt: dict[str, Any] = {
             "wod_id": wod_id,
-            "url": wod_preview_url(wod_id),
+            "url": wod_preview_url(wod_id, gym_slug),
             "replayed": False,
             "committed_count": sum(1 for o in outcomes if o["status"] in {"created", "updated"}),
             "failed_count": sum(1 for o in outcomes if o["status"] not in {"created", "updated"}),

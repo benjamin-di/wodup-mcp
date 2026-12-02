@@ -848,3 +848,54 @@ def test_weigh_in_crash_recovery_post_claim_freeze_and_eviction_pinning(tmp_path
     r = svc.commit_weigh_in(confirm_token=prep["confirm_token"])
     assert r["status"] == "failed"
     assert r["error"]["code"] == "connection_disconnected"
+
+
+def test_wod_log_preview_commit_and_recovery_use_gym_scoped_url(tmp_path: Path) -> None:
+    expected_url = "https://www.wodup.com/gyms/harbour-strength/wods/wod-701"
+    svc, _ = _make_service(tmp_path / "ok", _base_handlers())
+    prep = svc.prepare_wod_log(
+        wod_id="wod-701",
+        entries=[{"component": "A1", "sets": [{"reps": 6, "load": 80}]}],
+    )
+    assert prep["preview"]["url"] == expected_url
+    receipt = svc.commit_wod_log(confirm_token=prep["confirm_token"])
+    assert receipt["url"] == expected_url
+
+    # Crashed in_progress commit recovery also preserves the gym-scoped WOD URL.
+    ledger = WriteLedger(tmp_path / "recover")
+    tok, _ = ledger.store_prepared(
+        person_id="local",
+        session_id="sid-1",
+        session_generation=1,
+        provider_user_id="user-101",
+        wod_id="wod-701",
+        gym_slug="harbour-strength",
+        payload_hash="h-1",
+        preview={"url": expected_url},
+        prepared_entries=[{"wod_component_id": "comp-a1", "prefix": "A1", "action": "create"}],
+        now=100.0,
+    )
+    mode, _ = ledger.claim_for_commit(
+        token=tok,
+        person_id="local",
+        session_id="sid-1",
+        session_generation=1,
+        provider_user_id="user-101",
+        now=101.0,
+    )
+    assert mode == "execute"
+    raw = json.loads(ledger.path.read_text(encoding="utf-8"))
+    for rec in raw["tokens"].values():
+        rec["owner_instance"] = "dead-instance"
+    ledger.path.write_text(json.dumps(raw), encoding="utf-8")
+
+    replay_mode, recovered = ledger.claim_for_commit(
+        token=tok,
+        person_id="local",
+        session_id="sid-1",
+        session_generation=1,
+        provider_user_id="user-101",
+        now=102.0,
+    )
+    assert replay_mode == "replay"
+    assert recovered["url"] == expected_url

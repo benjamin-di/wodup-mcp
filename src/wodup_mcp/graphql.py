@@ -421,6 +421,13 @@ query MovementHistory($movementId: ID!) {
       perceivedExertion
       details
       wodId
+      wod {
+        id
+        gym {
+          id
+          slug
+        }
+      }
       workout {
         id
         name
@@ -740,10 +747,24 @@ def clean_text(value: Any, *, max_len: int = 2000) -> str | None:
     return text
 
 
-def wod_url(wod_id: str | None) -> str | None:
-    if not wod_id:
+_SAFE_URL_SEGMENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$")
+
+
+def _safe_url_segment(value: str | None) -> str | None:
+    if not value:
         return None
-    return f"https://www.wodup.com/wods/{wod_id}"
+    seg = value.strip()
+    if ".." in seg or not _SAFE_URL_SEGMENT_RE.fullmatch(seg):
+        return None
+    return seg
+
+
+def wod_url(wod_id: str | None, gym_slug: str | None = None) -> str | None:
+    wid = _safe_url_segment(wod_id)
+    slug = _safe_url_segment(gym_slug)
+    if not wid or not slug:
+        return None
+    return f"https://www.wodup.com/gyms/{slug}/wods/{wid}"
 
 
 def normalize_profile(user: dict[str, Any]) -> dict[str, Any]:
@@ -914,10 +935,11 @@ def normalize_timeline(
                 break
             wid = str(wod.get("id") or "")
             gym = _as_dict(wod.get("gym"))
+            gym_slug = clean_text(gym.get("slug"), max_len=120)
             class_type = _as_dict(wod.get("classType"))
             entry: dict[str, Any] = {
                 "wod_id": wid,
-                "url": wod_url(wid),
+                "url": wod_url(wid, gym_slug),
                 "date": clean_text(wod.get("occursOn") or date_str, max_len=32),
                 "name": clean_text(wod.get("name"), max_len=160),
                 "gym": clean_text(gym.get("name"), max_len=120),
@@ -947,6 +969,7 @@ def normalize_schedule(gyms: list[dict[str, Any]], *, limit: int = 30) -> tuple[
         if not isinstance(gym, dict):
             continue
         gym_name = clean_text(gym.get("name"), max_len=120)
+        gym_slug = clean_text(gym.get("slug"), max_len=120)
         for kind, field_name in (("gym", "publishedWods"), ("personal", "publishedPersonalWods")):
             for wod in gym.get(field_name) or []:
                 if not isinstance(wod, dict):
@@ -962,7 +985,7 @@ def normalize_schedule(gyms: list[dict[str, Any]], *, limit: int = 30) -> tuple[
                 class_type = _as_dict(wod.get("classType"))
                 entry: dict[str, Any] = {
                     "wod_id": wid,
-                    "url": wod_url(wid),
+                    "url": wod_url(wid, gym_slug),
                     "occurs_on": clean_text(wod.get("occursOn"), max_len=32),
                     "name": clean_text(wod.get("name"), max_len=160),
                     "gym": gym_name,
@@ -987,10 +1010,11 @@ def normalize_schedule(gyms: list[dict[str, Any]], *, limit: int = 30) -> tuple[
 def normalize_wod_detail(wod: dict[str, Any]) -> dict[str, Any]:
     wid = str(wod.get("id") or "")
     gym = _as_dict(wod.get("gym"))
+    gym_slug = clean_text(gym.get("slug"), max_len=120)
     class_type = _as_dict(wod.get("classType"))
     out: dict[str, Any] = {
         "wod_id": wid,
-        "url": wod_url(wid),
+        "url": wod_url(wid, gym_slug),
         "name": clean_text(wod.get("name"), max_len=160),
         "occurs_on": clean_text(wod.get("occursOn"), max_len=32),
         "publish_at": clean_text(wod.get("publishAt"), max_len=64),
@@ -1140,8 +1164,13 @@ def normalize_movement_history(
     for idx, r in enumerate(raw_results[:limit]):
         norm = _normalize_result(r, detailed=False)
         if r.get("wodId"):
-            norm["wod_id"] = str(r["wodId"])
-            norm["url"] = wod_url(str(r["wodId"]))
+            wid = str(r["wodId"])
+            norm["wod_id"] = wid
+            wod_obj = _as_dict(r.get("wod"))
+            gym_slug = clean_text(_as_dict(wod_obj.get("gym")).get("slug"), max_len=120)
+            url = wod_url(wid, gym_slug)
+            if url:
+                norm["url"] = url
         if idx in per_result_1rm:
             norm["est_1rm"] = per_result_1rm[idx]
         outputs = [

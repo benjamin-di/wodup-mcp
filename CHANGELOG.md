@@ -2,6 +2,16 @@
 
 All notable changes to `wodup-mcp` are documented here.
 
+## [0.4.1] - 2026-12-02
+
+### Fixed
+- Generate gym-scoped WodUp workout URLs (`https://www.wodup.com/gyms/{gym_slug}/wods/{wod_id}`)
+  across timeline, schedule, workout detail, movement history, and WOD log
+  preview/commit/recovery responses instead of the 404 `/wods/{wod_id}` path.
+- Fetch `wod { id gym { id slug } }` in `MovementHistory` so movement history
+  results emit valid gym-scoped WOD links, and omit `url` when `gym_slug` or
+  `wod_id` is missing or fails safe path-segment validation.
+
 ## [0.4.0] - 2026-12-02
 
 ### Added

@@ -284,6 +284,7 @@ MOVEMENT_HISTORY_DATA: dict[str, Any] = {
                 "perceivedExertion": 8,
                 "details": {},
                 "wodId": "wod-501",
+                "wod": {"id": "wod-501", "gym": {"id": "gym-1", "slug": "harbour-strength"}},
                 "workout": {"id": "wk-1", "name": "Back Squat 5x5", "type": "StrengthWorkout", "description": "5x5"},
                 "outputs": [
                     {"id": "o-1", "reps": 5, "load": 110.0, "loadUnit": "kg", "doneAt": "2026-12-01T07:30:00Z"}
