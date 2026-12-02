@@ -29,11 +29,13 @@ log = logging.getLogger("wodup.site")
 
 ALLOWED_HOSTS: frozenset[str] = frozenset({"www.wodup.com"})
 ALLOWED_PATHS: frozenset[str] = frozenset({"/api/graphql"})
+ALLOWED_MEDIA_HOSTS: frozenset[str] = frozenset({"bcdn.wodup.com", "www.wodup.com"})
 GRAPHQL_URL = "https://www.wodup.com/api/graphql"
 PACE_SECONDS = 0.5
 PACE_BURST = 2
 REQUEST_TIMEOUT = 20.0
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
+MAX_MEDIA_BYTES = 16 * 1024 * 1024
 
 
 def check_target(url: str) -> None:
@@ -44,6 +46,14 @@ def check_target(url: str) -> None:
         raise WodupError("internal_error", log_detail=f"blocked off-allowlist host: {host}")
     if parts.path not in ALLOWED_PATHS:
         raise WodupError("internal_error", log_detail=f"blocked off-allowlist path: {parts.path}")
+
+
+def check_media_target(url: str) -> None:
+    """Refuse any media download URL outside WodUp's HTTPS CDN allowlist."""
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower()
+    if parts.scheme != "https" or host not in ALLOWED_MEDIA_HOSTS:
+        raise WodupError("internal_error", log_detail=f"blocked off-allowlist media host: {host}")
 
 
 class WodupGraphQLClient:
@@ -326,6 +336,25 @@ class WodupGraphQLClient:
 
         self._state.session_proven()
         return data
+
+    def download_media(self, url: str) -> bytes:
+        """Download an allowlisted WodUp progress photo (HTTPS only, no redirects, max 16 MiB)."""
+        check_media_target(url)
+        self._wait_pace()
+        client = self._get_client()
+        try:
+            response = client.get(url, headers={"User-Agent": DEFAULT_UA})
+        except httpx.TimeoutException as exc:
+            raise WodupError("upstream_error", log_detail="media download timeout") from exc
+        except httpx.HTTPError as exc:
+            raise WodupError("upstream_error", log_detail=f"media download error: {type(exc).__name__}") from exc
+        finally:
+            client.cookies.clear()
+        if response.status_code != 200:
+            raise WodupError("upstream_error", log_detail=f"media download HTTP {response.status_code}")
+        if len(response.content) > MAX_MEDIA_BYTES:
+            raise WodupError("upstream_error", log_detail="media download exceeded size limit")
+        return bytes(response.content)
 
 
 def _looks_uncertain(errors: list[Any]) -> bool:

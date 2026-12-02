@@ -2,6 +2,14 @@
 
 All notable changes to `wodup-mcp` are documented here.
 
+## [0.4.2] - 2026-12-02
+
+### Added
+- `wodup-mcp export --out <path> [--csv] [--download-photos] [--since YYYY-MM-DD] [--person <id>]`
+  CLI command for full portable backups (profile, paginated workout & result
+  history, PRs/movement stats, weigh-ins, progress photos, optional CSV, and
+  optional allowlisted progress photo downloads).
+
 ## [0.4.1] - 2026-12-02
 
 ### Fixed

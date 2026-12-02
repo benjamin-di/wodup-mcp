@@ -57,6 +57,13 @@ def command(argv: list[str] | None = None) -> int:
     commands.add_parser("freeze", help="immediately disable all WodUp writes until unfrozen")
     commands.add_parser("unfreeze", help="re-enable WodUp writes (when WODUP_WRITES_ENABLED=1)")
 
+    exp = commands.add_parser("export", help="export a full portable JSON/CSV backup of your WodUp data")
+    exp.add_argument("--out", required=True, help="output directory or .json file path")
+    exp.add_argument("--csv", action="store_true", help="also write a flattened results CSV file")
+    exp.add_argument("--download-photos", action="store_true", help="download progress photo images locally")
+    exp.add_argument("--since", default=None, help="optional earliest YYYY-MM-DD date to export")
+    exp.add_argument("--person", default=None, help="person_id to export in multi-user state directories")
+
     health = commands.add_parser("health", help="check the HTTP server's /health")
     health.add_argument("--url", default="http://127.0.0.1:8000/health")
 
@@ -81,6 +88,15 @@ def command(argv: list[str] | None = None) -> int:
         return _freeze(settings)
     if options.command == "unfreeze":
         return _unfreeze(settings)
+    if options.command == "export":
+        return _export(
+            settings,
+            out=options.out,
+            write_csv=options.csv,
+            download_photos=options.download_photos,
+            since_raw=options.since,
+            person=options.person,
+        )
 
     from .auth import AuthConfigError
     from .server import serve_http, serve_stdio
@@ -175,4 +191,58 @@ def _freeze(settings: Settings) -> int:
 def _unfreeze(settings: Settings) -> int:
     settings.freeze_path.unlink(missing_ok=True)
     print("WodUp writes unfrozen.")
+    return 0
+
+
+def _export(
+    settings: Settings,
+    *,
+    out: str,
+    write_csv: bool,
+    download_photos: bool,
+    since_raw: str | None,
+    person: str | None,
+) -> int:
+    from datetime import date
+    from pathlib import Path
+
+    from .errors import WodupError
+    from .export import export_account
+    from .service import Accounts
+
+    since_date: date | None = None
+    if since_raw:
+        try:
+            since_date = date.fromisoformat(since_raw.strip())
+        except ValueError:
+            diagnostic("wodup-mcp: --since must be YYYY-MM-DD")
+            return 2
+
+    accounts = Accounts(settings)
+    target_person = person
+    if not target_person:
+        if settings.people_mode:
+            people_dir = settings.state_dir / "people"
+            candidates = sorted(p.name for p in people_dir.iterdir() if p.is_dir()) if people_dir.exists() else []
+            if len(candidates) == 1:
+                target_person = candidates[0]
+            else:
+                diagnostic("wodup-mcp: pass --person <id> when exporting from a multi-user state directory")
+                return 2
+        else:
+            target_person = "default"
+
+    svc = accounts.for_person(target_person)
+    try:
+        summary = export_account(
+            svc,
+            out_path=Path(out).expanduser(),
+            write_csv=write_csv,
+            download_photos=download_photos,
+            since=since_date,
+        )
+    except WodupError as exc:
+        diagnostic(f"wodup-mcp export failed ({exc.code}): {exc.payload()['next_step']}")
+        return 1
+    print(json.dumps(summary, indent=2))
     return 0

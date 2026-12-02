@@ -25,6 +25,9 @@ uvx --from "wodup-mcp[login]" wodup-mcp login
 
 # 2. Run over stdio for Claude Code / Claude Desktop / Cursor
 uvx wodup-mcp
+
+# 3. Export a complete local JSON/CSV backup (optional)
+uvx wodup-mcp export --out ./wodup-backup --csv --download-photos
 ```
 
 ## Tools
