@@ -17,6 +17,7 @@ EXPECTED_TOOLS = [
     "wodup_commit_wod_log",
     "wodup_connect",
     "wodup_get_movement_history",
+    "wodup_get_progress_photos",
     "wodup_get_prs",
     "wodup_get_schedule",
     "wodup_get_timeline",

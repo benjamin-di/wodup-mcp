@@ -2,7 +2,7 @@
   "schema": 1,
   "service": "wodup-mcp",
   "coverage": {
-    "tools": 12,
+    "tools": 13,
     "prompts": 0,
     "resources": 0,
     "resource_templates": 0,
@@ -35,6 +35,12 @@
       "parameters": [
         "limit",
         "movement"
+      ]
+    },
+    {
+      "name": "wodup_get_progress_photos",
+      "parameters": [
+        "limit"
       ]
     },
     {

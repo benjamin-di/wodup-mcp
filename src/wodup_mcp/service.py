@@ -23,6 +23,7 @@ from .graphql import (
     clean_text,
     normalize_movement_history,
     normalize_profile,
+    normalize_progress_photos,
     normalize_prs,
     normalize_schedule,
     normalize_timeline,
@@ -873,6 +874,21 @@ class WodupService:
             return normalize_weigh_ins(user, limit=limit)
         except WodupError as exc:
             self.state.fail("wodup_get_weigh_ins", exc.code)
+            raise
+
+    def get_progress_photos(self, *, limit: int = 25) -> dict[str, Any]:
+        self._check_connected()
+        if not 1 <= limit <= MAX_LIMIT:
+            raise invalid(f"limit must be between 1 and {MAX_LIMIT}")
+        try:
+            data = self._backend.execute("ProgressPhotos")
+            user = data.get("currentUser")
+            if not isinstance(user, dict):
+                raise WodupError("schema_changed", log_detail="missing currentUser")
+            self.state.succeed("wodup_get_progress_photos")
+            return normalize_progress_photos(user, limit=limit)
+        except WodupError as exc:
+            self.state.fail("wodup_get_progress_photos", exc.code)
             raise
 
     def prepare_weigh_in(

@@ -2,6 +2,16 @@
 
 All notable changes to `wodup-mcp` are documented here.
 
+## [0.4.0] - 2026-12-02
+
+### Added
+- `wodup_get_progress_photos` (R0 read) listing logged WodUp progress photos
+  (date, angle, visibility, uploader, gym, and HTTPS image/thumbnail URLs —
+  useful for detecting coach-uploaded InBody scans).
+- Movement Analytics summary (`total_workouts`, `total_reps`, `total_volume`,
+  `volume_unit`, `best_est_1rm`, plus per-session `est_1rm`) on
+  `wodup_get_movement_history` with zero extra API calls.
+
 ## [0.3.1] - 2026-12-02
 
 ### Added

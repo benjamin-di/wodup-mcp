@@ -45,6 +45,7 @@ def main() -> int:
             "timeZone",
             "unitDefaults",
             "weighIns",
+            "progressPhotos",
             "activityTimeline",
             "heaviestLoadStats",
             "movementStats",

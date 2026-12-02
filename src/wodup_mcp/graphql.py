@@ -673,6 +673,36 @@ mutation UpdateWeighIn($input: UpdateWeighInInput!) {
 }
 """
 
+PROGRESS_PHOTOS_QUERY = """\
+query ProgressPhotos {
+  currentUser {
+    id
+    progressPhotos {
+      id
+      takenOn
+      angle
+      visibility
+      createdByUser {
+        id
+        name
+      }
+      gym {
+        id
+        name
+      }
+      image {
+        id
+        url
+        thumbnail
+        width
+        height
+        status
+      }
+    }
+  }
+}
+"""
+
 OPERATIONS: dict[str, str] = {
     "CurrentUserProfile": CURRENT_USER_QUERY,
     "TimelineRange": TIMELINE_QUERY,
@@ -684,6 +714,7 @@ OPERATIONS: dict[str, str] = {
     "MovementHistory": MOVEMENT_HISTORY_QUERY,
     "ResultDetail": RESULT_DETAIL_QUERY,
     "WeighIns": WEIGH_INS_QUERY,
+    "ProgressPhotos": PROGRESS_PHOTOS_QUERY,
 }
 
 WRITE_OPERATIONS: dict[str, str] = {
@@ -1041,6 +1072,24 @@ def normalize_prs(
     }
 
 
+def _epley_1rm(load: float, reps: int) -> float | None:
+    if load <= 0 or reps <= 0:
+        return None
+    if reps == 1:
+        return round(load, 1)
+    return round(load * (1.0 + reps / 30.0), 1)
+
+
+def _result_sets_for_analytics(r: dict[str, Any]) -> list[dict[str, Any]]:
+    outputs = [o for o in (r.get("outputs") or []) if isinstance(o, dict)]
+    if outputs:
+        return outputs
+    det = r.get("details")
+    if isinstance(det, dict):
+        return [s for s in (det.get("sets") or []) if isinstance(s, dict)]
+    return []
+
+
 def normalize_movement_history(
     movement: dict[str, Any],
     user: dict[str, Any],
@@ -1059,13 +1108,42 @@ def normalize_movement_history(
     ]
     raw_results = [r for r in (user.get("resultsForMovement") or []) if isinstance(r, dict)]
     raw_results.sort(key=lambda r: str(r.get("doneAt") or r.get("doneOn") or ""), reverse=True)
+
+    total_reps = 0
+    total_volume = 0.0
+    unit_counts: dict[str, int] = {}
+    best_est_1rm: float | None = None
+    per_result_1rm: dict[int, float] = {}
+    for idx, r in enumerate(raw_results):
+        best_here: float | None = None
+        for s in _result_sets_for_analytics(r):
+            reps = s.get("reps")
+            load = s.get("load")
+            if isinstance(reps, int) and not isinstance(reps, bool) and reps > 0:
+                total_reps += reps
+                if isinstance(load, (int, float)) and not isinstance(load, bool) and float(load) > 0:
+                    total_volume += reps * float(load)
+                    u = clean_text(s.get("loadUnit"), max_len=16)
+                    if u:
+                        unit_counts[u] = unit_counts.get(u, 0) + 1
+                    est = _epley_1rm(float(load), reps)
+                    if est is not None and (best_here is None or est > best_here):
+                        best_here = est
+        if best_here is not None:
+            per_result_1rm[idx] = best_here
+            if best_est_1rm is None or best_here > best_est_1rm:
+                best_est_1rm = best_here
+
+    volume_unit = max(unit_counts, key=unit_counts.__getitem__) if unit_counts else None
     truncated = len(raw_results) > limit
     results: list[dict[str, Any]] = []
-    for r in raw_results[:limit]:
+    for idx, r in enumerate(raw_results[:limit]):
         norm = _normalize_result(r, detailed=False)
         if r.get("wodId"):
             norm["wod_id"] = str(r["wodId"])
             norm["url"] = wod_url(str(r["wodId"]))
+        if idx in per_result_1rm:
+            norm["est_1rm"] = per_result_1rm[idx]
         outputs = [
             {
                 k: v
@@ -1101,11 +1179,57 @@ def normalize_movement_history(
     }
     if vids:
         mov_out["videos"] = vids
+    analytics: dict[str, Any] = {
+        "total_workouts": len(raw_results),
+        "total_reps": total_reps,
+        "total_volume": round(total_volume, 1),
+        "volume_unit": volume_unit,
+        "best_est_1rm": best_est_1rm,
+    }
     return {
         "movement": mov_out,
+        "analytics": analytics,
         "strength_prs": prs,
         "results": results,
         "truncated": truncated,
+    }
+
+
+def _safe_https_url(raw: Any) -> str | None:
+    text = clean_text(raw, max_len=1000)
+    if text and text.startswith("https://"):
+        return text
+    return None
+
+
+def normalize_progress_photos(user: dict[str, Any], *, limit: int = 25) -> dict[str, Any]:
+    raw_items = [p for p in (user.get("progressPhotos") or []) if isinstance(p, dict)]
+    raw_items.sort(key=lambda p: str(p.get("takenOn") or ""), reverse=True)
+    truncated = len(raw_items) > limit
+    photos: list[dict[str, Any]] = []
+    for p in raw_items[:limit]:
+        img = _as_dict(p.get("image"))
+        creator = _as_dict(p.get("createdByUser"))
+        gym = _as_dict(p.get("gym"))
+        item: dict[str, Any] = {
+            "id": str(p.get("id") or ""),
+            "taken_on": clean_text(p.get("takenOn"), max_len=32),
+            "angle": clean_text(p.get("angle"), max_len=64),
+            "visibility": clean_text(p.get("visibility"), max_len=64),
+            "uploaded_by": clean_text(creator.get("name"), max_len=120),
+            "gym": clean_text(gym.get("name"), max_len=120),
+            "url": _safe_https_url(img.get("url")),
+            "thumbnail_url": _safe_https_url(img.get("thumbnail")),
+            "width": img.get("width"),
+            "height": img.get("height"),
+            "status": clean_text(img.get("status"), max_len=32),
+        }
+        photos.append({k: v for k, v in item.items() if v is not None})
+    return {
+        "count": len(photos),
+        "total_count": len(raw_items),
+        "truncated": truncated,
+        "photos": photos,
     }
 
 

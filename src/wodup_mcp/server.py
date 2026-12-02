@@ -211,6 +211,13 @@ class CommitWeighInResult(Open):
     error: dict[str, Any] | None = None
 
 
+class ProgressPhotosResult(Open):
+    count: int
+    total_count: int
+    truncated: bool
+    photos: list[dict[str, Any]]
+
+
 def _resolve_person(settings: Settings) -> str:
     if not settings.people_mode:
         return "default"
@@ -592,6 +599,19 @@ def build_server(
         replay_note = " (replayed receipt)" if data["replayed"] else ""
         wid = (data.get("weigh_in") or {}).get("id") or "n/a"
         return _result(data, f"Weigh-in {data['status']} (id={wid}){replay_note}.")
+
+    @mcp.tool(
+        name="wodup_get_progress_photos",
+        title="Get WodUp progress photos",
+        annotations=READ,
+        output_schema=ProgressPhotosResult.model_json_schema(),
+    )
+    async def wodup_get_progress_photos(
+        limit: Annotated[int, Field(ge=1, le=100, description="Maximum progress photos to return (default 25).")] = 25,
+    ) -> ToolResult:
+        """Read logged WodUp progress photos (date, angle, uploader, visibility, and HTTPS image URLs)."""
+        data = await _run_sync(lambda: _service().get_progress_photos(limit=limit))
+        return _result(data, f"Loaded {data['count']} of {data['total_count']} WodUp progress photo(s).")
 
     return mcp, acct
 

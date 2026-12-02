@@ -332,6 +332,29 @@ class FakeBackend:
                     ],
                 }
             },
+            "ProgressPhotos": {
+                "currentUser": {
+                    "id": "user-101",
+                    "progressPhotos": [
+                        {
+                            "id": "pp-100",
+                            "takenOn": "2026-09-04",
+                            "angle": "front",
+                            "visibility": "COACHES",
+                            "createdByUser": {"id": "coach-1", "name": "Coach Taylor"},
+                            "gym": {"id": "gym-1", "name": "Harbour Strength"},
+                            "image": {
+                                "id": "img-100",
+                                "url": "https://cdn.example.com/photos/pp-100.jpg",
+                                "thumbnail": "https://cdn.example.com/photos/pp-100-thumb.jpg",
+                                "width": 1200,
+                                "height": 1600,
+                                "status": "complete",
+                            },
+                        }
+                    ],
+                }
+            },
             "ResultDetail": {
                 "result": {
                     "id": "res-901",

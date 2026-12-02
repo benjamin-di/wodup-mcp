@@ -231,6 +231,7 @@ def test_e2e_streamable_http_all_seven_tools_and_isolation(tmp_path: Path) -> No
             "wodup_get_weigh_ins",
             "wodup_prepare_weigh_in",
             "wodup_commit_weigh_in",
+            "wodup_get_progress_photos",
         ]
 
         # 1. wodup_status(check=True)
@@ -773,6 +774,7 @@ def test_e2e_r2_strength_wod_prepare_commit_idempotency_and_guards(tmp_path: Pat
 @pytest.mark.surface("tools:wodup_get_weigh_ins")
 @pytest.mark.surface("tools:wodup_prepare_weigh_in")
 @pytest.mark.surface("tools:wodup_commit_weigh_in")
+@pytest.mark.surface("tools:wodup_get_progress_photos")
 def test_e2e_weigh_ins_read_prepare_commit_and_update(tmp_path: Path) -> None:
     """Real loopback uvicorn E2E for R0 weigh-in read + R2 prepare -> commit create & update."""
     token = "b" * 40
@@ -829,3 +831,10 @@ def test_e2e_weigh_ins_read_prepare_commit_and_update(tmp_path: Path) -> None:
         assert committed["weigh_in"]["weight"] == 83.4
         assert len(backends["alice"].mutations) == 1
         assert backends["alice"].mutations[0][0] == "CreateWeighIn"
+
+        photos = _unwrap_tool(
+            _rpc(client, alice_h, "tools/call", {"name": "wodup_get_progress_photos", "arguments": {}})
+        )
+        assert photos["count"] == 1
+        assert photos["photos"][0]["id"] == "pp-100"
+        assert photos["photos"][0]["url"] == "https://cdn.example.com/photos/pp-100.jpg"

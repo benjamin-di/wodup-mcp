@@ -10,7 +10,13 @@ import pytest
 from fixtures import SAMPLE_COOKIE
 
 from wodup_mcp.errors import WodupError
-from wodup_mcp.graphql import OPERATIONS, WRITE_OPERATIONS, normalize_movement_history, normalize_wod_detail
+from wodup_mcp.graphql import (
+    OPERATIONS,
+    WRITE_OPERATIONS,
+    normalize_movement_history,
+    normalize_progress_photos,
+    normalize_wod_detail,
+)
 from wodup_mcp.session import LocalSession
 from wodup_mcp.site import ALLOWED_HOSTS, ALLOWED_PATHS, WodupGraphQLClient, check_target
 from wodup_mcp.state import StateStore
@@ -266,3 +272,60 @@ def test_movement_video_links_normalized_deduped_and_sanitized() -> None:
     assert hist["movement"]["videos"] == [
         {"url": "https://www.youtube.com/watch?v=def456", "service": "youtube", "provider": "cf"}
     ]
+
+
+def test_movement_analytics_and_progress_photos_normalization() -> None:
+    hist = normalize_movement_history(
+        {"id": "2", "name": "Back Squat"},
+        {
+            "strengthPrsForMovement": [],
+            "resultsForMovement": [
+                {
+                    "id": "r1",
+                    "doneOn": "2026-10-16",
+                    "outputs": [
+                        {"reps": 4, "load": 82.5, "loadUnit": "kg"},
+                        {"reps": 10, "load": 65.0, "loadUnit": "kg"},
+                    ],
+                },
+                {
+                    "id": "r2",
+                    "doneOn": "2026-10-09",
+                    "outputs": [{"reps": 6, "load": 72.5, "loadUnit": "kg"}],
+                },
+            ],
+        },
+    )
+    assert hist["analytics"] == {
+        "total_workouts": 2,
+        "total_reps": 20,
+        "total_volume": 1415.0,
+        "volume_unit": "kg",
+        "best_est_1rm": 93.5,
+    }
+    assert hist["results"][0]["est_1rm"] == 93.5
+    assert hist["results"][1]["est_1rm"] == 87.0
+
+    photos = normalize_progress_photos(
+        {
+            "progressPhotos": [
+                {
+                    "id": "p1",
+                    "takenOn": "2026-09-04",
+                    "angle": "front",
+                    "visibility": "COACHES",
+                    "createdByUser": {"name": "Coach Taylor"},
+                    "gym": {"name": "Harbour Strength"},
+                    "image": {
+                        "url": "https://cdn.example.com/1.jpg",
+                        "thumbnail": "javascript:alert(1)",
+                        "width": 1000,
+                        "height": 1500,
+                    },
+                }
+            ]
+        }
+    )
+    assert photos["count"] == 1
+    assert photos["photos"][0]["url"] == "https://cdn.example.com/1.jpg"
+    assert "thumbnail_url" not in photos["photos"][0]
