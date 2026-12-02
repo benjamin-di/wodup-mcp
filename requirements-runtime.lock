@@ -1,7 +1,9 @@
 account-connections==1.7.2 \
     --hash=sha256:18600ef74a1bf6f2439572a82d21e3fbf8c2e61330c55da03e926162d977edcf \
     --hash=sha256:d2223387a1d5e6deddb3ef39104e6428d895c73e0fdb7b5e162bd0fbcd461bf3
-    # via wodup-mcp
+    # via
+    #   mcp-account-kit
+    #   wodup-mcp
 aiofile==3.12.3 \
     --hash=sha256:5c1bcc9e929c50834608e8cc1a4cc1d7503eb60c15a535b779fd39e2f372c017 \
     --hash=sha256:caa6aa746b5e47e2165f7abd741b6415e49cf4d44fddc0f61844612cc3924d41
@@ -226,6 +228,7 @@ cryptography==50.0.2 \
     # via
     #   authlib
     #   joserfc
+    #   mcp-account-kit
     #   pyjwt
     #   secretstorage
     #   wodup-mcp
@@ -254,7 +257,9 @@ exceptiongroup==1.3.2 \
 fastmcp==4.1.2 \
     --hash=sha256:1b70a8467ac4dd6416c7c101cd54562f089b55e6636a196b4a20bdac3ccb0284 \
     --hash=sha256:3d5eddfe624b002ebcf202d5a55ff13bdce6925ce58bfcaeb28bc2e3bbee1830
-    # via wodup-mcp
+    # via
+    #   mcp-account-kit
+    #   wodup-mcp
 fastmcp-slim==4.1.2 \
     --hash=sha256:4b703ddbd35165ebf03b2cc560688f458f3fe4db11e635074fcc303496734154 \
     --hash=sha256:58a4e547a0f85cfee2d2219677ed31c0f1c4911741a5c91a1ee5fbf69dde35fa
@@ -358,6 +363,10 @@ mcp==2.3.0 \
     --hash=sha256:8b147a50441cf059dc88c684e0aeed3687f0aa0f39c6cde7b90330effd2b34d8 \
     --hash=sha256:dd0c44c089d16453e8ae31a3877a0054d7a2314caaa81f5e0541b9b1734b2377
     # via fastmcp-slim
+mcp-account-kit==0.1.0 \
+    --hash=sha256:2c21933e759270430b3176439406296cb2d1cc1aa01b7fafb4d10a923f0a8e5a \
+    --hash=sha256:a86fe21c6722fe8e059e2ba005153bef062b3be5d71281421c99b397a7fe3dcc
+    # via wodup-mcp
 mcp-types==2.3.0 \
     --hash=sha256:968efdbdaedfab06adae40d378a34395f1090c5921d4be3c9cde283aaf76d91d \
     --hash=sha256:d1e46549edb35ee19a94940fcee6d1addd7e589ab7ea92dda83f5d84781fc362
@@ -760,7 +769,9 @@ secretstorage==3.5.0 ; sys_platform == 'linux' \
 signin-window==0.17.1 \
     --hash=sha256:6aff0bbc8f016caf6028faaf45292edef3336db4bf31e6c4f67db311cae176c0 \
     --hash=sha256:96ee2aa7e1f58917c3477ac06d4e3eae29c380b3914bd9fcdda732c592743c79
-    # via wodup-mcp
+    # via
+    #   mcp-account-kit
+    #   wodup-mcp
 sse-starlette==3.7.1 \
     --hash=sha256:9a8256e3e80a0fdc8d1dec14f2bb0b3f304c99f23a6d4d26c61ff50145761597 \
     --hash=sha256:c1bb3af0508c6c24cd4ab6257047654bbec01456a424bed36b36e8020cd7a37f
@@ -771,6 +782,7 @@ starlette==1.10.0 \
     # via
     #   fastmcp-slim
     #   mcp
+    #   mcp-account-kit
     #   signin-window
     #   sse-starlette
     #   wodup-mcp

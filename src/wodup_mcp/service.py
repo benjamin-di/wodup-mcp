@@ -1216,6 +1216,10 @@ class Accounts:
             return True
         return str(st.get("state") or "") in {"disconnected", "disconnecting"}
 
+    def is_signed_in(self, person_id: str) -> bool:
+        pid = check_person_id(person_id)
+        return self.for_person(pid).session.load() is not None and not self.is_disconnected(pid)
+
     def begin_connect(self, person_id: str) -> str:
         """Start a fenced sign-in attempt and return its attempt token."""
         pid = check_person_id(person_id)

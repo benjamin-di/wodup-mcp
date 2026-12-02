@@ -1,12 +1,8 @@
-"""Closed error taxonomy for wodup-mcp.
-
-Tools report ``{"error": {code, next_step, retryable, action}}`` and nothing else.
-Exception text and provider response bodies never reach a tool result.
-"""
+"""Closed error taxonomy for wodup-mcp (backed by ``mcp-account-kit``)."""
 
 from __future__ import annotations
 
-from typing import Any
+from mcp_account_kit.errors import ErrorCatalog, PublicErrorAction, ServiceError
 
 NEXT_STEP: dict[str, str] = {
     "invalid_argument": "Fix the arguments and call again.",
@@ -58,7 +54,7 @@ NEXT_STEP: dict[str, str] = {
 RETRYABLE = frozenset({"busy", "upstream_error", "internal_error"})
 SIGN_IN_CODES = frozenset({"not_signed_in", "session_expired", "connection_disconnected"})
 
-ACTION: dict[str, str] = {
+ACTION: dict[str, PublicErrorAction] = {
     **{code: "human_account_check" for code in SIGN_IN_CODES | {"not_connected", "outcome_unknown"}},
     **{
         code: "retry_later"
@@ -67,8 +63,14 @@ ACTION: dict[str, str] = {
     "schema_changed": "repair_local_infrastructure",
 }
 
+CATALOG = ErrorCatalog(
+    next_step=NEXT_STEP,
+    retryable=RETRYABLE,
+    action={code: ACTION.get(code, "none") for code in NEXT_STEP},
+)
 
-class WodupError(Exception):
+
+class WodupError(ServiceError):
     """A classified failure. ``log_detail`` is for logs only and must never carry secrets."""
 
     def __init__(
@@ -79,27 +81,13 @@ class WodupError(Exception):
         log_detail: str | None = None,
         retry_after_seconds: int | None = None,
     ) -> None:
-        if code not in NEXT_STEP:
-            raise ValueError(f"unknown error code {code}")
-        super().__init__(code)
-        self.code = code
-        self.detail = detail
-        self.log_detail = log_detail
-        self.retry_after_seconds = retry_after_seconds
-
-    def payload(self) -> dict[str, Any]:
-        next_step = NEXT_STEP[self.code]
-        if self.code in {"invalid_argument", "rejected"} and self.detail:
-            next_step = f"{self.detail}. {next_step}"
-        out: dict[str, Any] = {
-            "code": self.code,
-            "next_step": next_step,
-            "retryable": self.code in RETRYABLE,
-            "action": ACTION.get(self.code, "none"),
-        }
-        if self.retry_after_seconds is not None:
-            out["retry_after_seconds"] = self.retry_after_seconds
-        return out
+        super().__init__(
+            CATALOG,
+            code,
+            detail,
+            log_detail=log_detail,
+            retry_after_seconds=retry_after_seconds,
+        )
 
 
 def invalid(detail: str) -> WodupError:
