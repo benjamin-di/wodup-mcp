@@ -2,6 +2,13 @@
 
 All notable changes to `wodup-mcp` are documented here.
 
+## [0.3.1] - 2026-12-02
+
+### Added
+- Expose normalized exercise demo video links (YouTube/Vimeo from WodUp's
+  `videosArray` and `currentUserMovementOverlays`) on `wodup_get_workout`,
+  `wodup_get_schedule`, and `wodup_get_movement_history` with zero extra API calls.
+
 ## [0.3.0] - 2026-12-02
 
 ### Fixed

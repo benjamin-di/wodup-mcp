@@ -10,7 +10,7 @@ import pytest
 from fixtures import SAMPLE_COOKIE
 
 from wodup_mcp.errors import WodupError
-from wodup_mcp.graphql import OPERATIONS, WRITE_OPERATIONS
+from wodup_mcp.graphql import OPERATIONS, WRITE_OPERATIONS, normalize_movement_history, normalize_wod_detail
 from wodup_mcp.session import LocalSession
 from wodup_mcp.site import ALLOWED_HOSTS, ALLOWED_PATHS, WodupGraphQLClient, check_target
 from wodup_mcp.state import StateStore
@@ -201,3 +201,68 @@ def test_persistent_client_cookie_isolation_and_token_bucket_pacing(tmp_path: Pa
         assert client._client is not None and len(client._client.cookies) == 0
     finally:
         client.close()
+
+
+def test_movement_video_links_normalized_deduped_and_sanitized() -> None:
+    wod = {
+        "id": "wod-900",
+        "name": "Demo WOD",
+        "occursOn": "2026-12-02",
+        "wodComponents": [
+            {
+                "id": "comp-1",
+                "prefix": "A1",
+                "workout": {
+                    "id": "wk-1",
+                    "type": "Strength",
+                    "name": "Back Squat",
+                    "movements": [
+                        {
+                            "id": "2",
+                            "name": "Back Squat",
+                            "slug": "back-squat",
+                            "category": "weightlifting",
+                            "currentUserMovementOverlays": [
+                                {
+                                    "videosArray": [
+                                        {"provider": "gym", "service": "youtube", "videoId": "abc123XYZ_9"},
+                                    ]
+                                }
+                            ],
+                            "videosArray": [
+                                {"provider": "yt", "service": "youtube", "videoId": "abc123XYZ_9"},
+                                {"provider": None, "service": "vimeo", "videoId": "987654321"},
+                                {"provider": "evil", "service": "youtube", "videoId": "../evil?x=1"},
+                                {"provider": "other", "service": "tiktok", "videoId": "123456"},
+                            ],
+                        }
+                    ],
+                },
+            }
+        ],
+        "results": [],
+    }
+    detail = normalize_wod_detail(wod)
+    vids = detail["components"][0]["movements"][0]["videos"]
+    assert vids == [
+        {"url": "https://www.youtube.com/watch?v=abc123XYZ_9", "service": "youtube", "provider": "gym"},
+        {"url": "https://vimeo.com/987654321", "service": "vimeo"},
+    ]
+
+    hist = normalize_movement_history(
+        {"id": "2", "name": "Back Squat"},
+        {
+            "strengthPrsForMovement": [
+                {
+                    "movement": {
+                        "id": "2",
+                        "videosArray": [{"provider": "cf", "service": "youtube", "videoId": "def456"}],
+                    }
+                }
+            ],
+            "resultsForMovement": [],
+        },
+    )
+    assert hist["movement"]["videos"] == [
+        {"url": "https://www.youtube.com/watch?v=def456", "service": "youtube", "provider": "cf"}
+    ]

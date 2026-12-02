@@ -100,6 +100,18 @@ query TimelineRange($startDate: Date!, $endDate: Date!) {
               name
               slug
               category
+              videosArray {
+                provider
+                service
+                videoId
+              }
+              currentUserMovementOverlays {
+                videosArray {
+                  provider
+                  service
+                  videoId
+                }
+              }
             }
           }
         }
@@ -152,6 +164,18 @@ query GymSchedule($startDate: Date!, $endDate: Date!) {
               name
               slug
               category
+              videosArray {
+                provider
+                service
+                videoId
+              }
+              currentUserMovementOverlays {
+                videosArray {
+                  provider
+                  service
+                  videoId
+                }
+              }
             }
           }
         }
@@ -184,6 +208,18 @@ query GymSchedule($startDate: Date!, $endDate: Date!) {
               name
               slug
               category
+              videosArray {
+                provider
+                service
+                videoId
+              }
+              currentUserMovementOverlays {
+                videosArray {
+                  provider
+                  service
+                  videoId
+                }
+              }
             }
           }
         }
@@ -234,6 +270,18 @@ query WodDetail($id: ID!) {
           name
           slug
           category
+          videosArray {
+            provider
+            service
+            videoId
+          }
+          currentUserMovementOverlays {
+            videosArray {
+              provider
+              service
+              videoId
+            }
+          }
         }
       }
     }
@@ -313,6 +361,18 @@ query SearchMovements($terms: [String!]!, $limit: Int!) {
     hasDuration
     hasCalories
     isComplex
+    videosArray {
+      provider
+      service
+      videoId
+    }
+    currentUserMovementOverlays {
+      videosArray {
+        provider
+        service
+        videoId
+      }
+    }
   }
 }
 """
@@ -333,6 +393,18 @@ query MovementHistory($movementId: ID!) {
         id
         name
         slug
+        videosArray {
+          provider
+          service
+          videoId
+        }
+        currentUserMovementOverlays {
+          videosArray {
+            provider
+            service
+            videoId
+          }
+        }
       }
     }
     resultsForMovement(movementId: $movementId) {
@@ -480,6 +552,18 @@ query PrepareWodLogContext($id: ID!) {
           name
           slug
           category
+          videosArray {
+            provider
+            service
+            videoId
+          }
+          currentUserMovementOverlays {
+            videosArray {
+              provider
+              service
+              videoId
+            }
+          }
         }
       }
     }
@@ -657,18 +741,66 @@ def _as_dict(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+_VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{3,64}$")
+
+
+def _normalize_videos(movement: dict[str, Any]) -> list[dict[str, str]]:
+    """Build safe YouTube/Vimeo demo links from gym overlays + default movement videos."""
+    raw_entries: list[dict[str, Any]] = []
+    for overlay in movement.get("currentUserMovementOverlays") or []:
+        if isinstance(overlay, dict):
+            for v in overlay.get("videosArray") or []:
+                if isinstance(v, dict):
+                    raw_entries.append(v)
+    for v in movement.get("videosArray") or []:
+        if isinstance(v, dict):
+            raw_entries.append(v)
+
+    seen: set[str] = set()
+    out: list[dict[str, str]] = []
+    for item in raw_entries:
+        service = str(clean_text(item.get("service"), max_len=32) or "").lower()
+        vid = str(item.get("videoId") or "").strip()
+        if not _VIDEO_ID_RE.fullmatch(vid):
+            continue
+        if service == "youtube":
+            url = f"https://www.youtube.com/watch?v={vid}"
+        elif service == "vimeo":
+            url = f"https://vimeo.com/{vid}"
+        else:
+            continue
+        if url in seen:
+            continue
+        seen.add(url)
+        entry: dict[str, str] = {"url": url, "service": service}
+        prov = clean_text(item.get("provider"), max_len=32)
+        if prov:
+            entry["provider"] = prov
+        out.append(entry)
+    return out
+
+
 def _normalize_component(comp: dict[str, Any], *, detailed: bool) -> dict[str, Any]:
     workout = _as_dict(comp.get("workout"))
-    movements = [
-        {
+    movements: list[dict[str, Any]] = []
+    concise_videos: list[dict[str, str]] = []
+    for m in workout.get("movements") or []:
+        if not isinstance(m, dict):
+            continue
+        vids = _normalize_videos(m)
+        m_name = clean_text(m.get("name"), max_len=120)
+        mov_obj: dict[str, Any] = {
             "id": str(m.get("id") or ""),
-            "name": clean_text(m.get("name"), max_len=120),
+            "name": m_name,
             "slug": clean_text(m.get("slug"), max_len=120),
             "category": clean_text(m.get("category"), max_len=64),
         }
-        for m in (workout.get("movements") or [])
-        if isinstance(m, dict)
-    ]
+        if vids:
+            mov_obj["videos"] = vids
+            for v in vids:
+                cv = {"movement": m_name or mov_obj["id"], **v}
+                concise_videos.append(cv)
+        movements.append(mov_obj)
     out: dict[str, Any] = {
         "id": str(comp.get("id") or ""),
         "prefix": clean_text(comp.get("prefix"), max_len=32),
@@ -677,6 +809,8 @@ def _normalize_component(comp: dict[str, Any], *, detailed: bool) -> dict[str, A
         "description": clean_text(workout.get("description"), max_len=2000 if detailed else 400),
         "movements": [m["name"] for m in movements if m.get("name")] if not detailed else movements,
     }
+    if not detailed and concise_videos:
+        out["videos"] = concise_videos
     if detailed:
         out["workout_id"] = str(workout.get("id") or "") or None
         out["section"] = clean_text(comp.get("section"), max_len=64)
@@ -952,13 +1086,23 @@ def normalize_movement_history(
         if outputs:
             norm["outputs"] = outputs
         results.append(norm)
+    vids = _normalize_videos(movement)
+    if not vids:
+        for p in user.get("strengthPrsForMovement") or []:
+            if isinstance(p, dict) and isinstance(p.get("movement"), dict):
+                vids = _normalize_videos(p["movement"])
+                if vids:
+                    break
+    mov_out: dict[str, Any] = {
+        "id": str(movement.get("id") or ""),
+        "name": clean_text(movement.get("name"), max_len=120),
+        "slug": clean_text(movement.get("slug"), max_len=120),
+        "category": clean_text(movement.get("category"), max_len=64),
+    }
+    if vids:
+        mov_out["videos"] = vids
     return {
-        "movement": {
-            "id": str(movement.get("id") or ""),
-            "name": clean_text(movement.get("name"), max_len=120),
-            "slug": clean_text(movement.get("slug"), max_len=120),
-            "category": clean_text(movement.get("category"), max_len=64),
-        },
+        "movement": mov_out,
         "strength_prs": prs,
         "results": results,
         "truncated": truncated,
