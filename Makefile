@@ -9,6 +9,7 @@ check:
 	.venv/bin/ruff check src tests
 	.venv/bin/ruff format --check src tests
 	.venv/bin/mypy src/wodup_mcp src/wodup_login
+	.venv/bin/mcp-kit-lint --package-dir src/wodup_mcp --network-module site.py --network-module cli.py --forbid-import wodup_login --forbid-import patchright --allow-import-file cli.py --login-dir src/wodup_login
 	uv export --frozen --no-dev --no-emit-project --no-header --quiet -o /tmp/wodup-requirements-runtime.lock
 	diff -u requirements-runtime.lock /tmp/wodup-requirements-runtime.lock && rm -f /tmp/wodup-requirements-runtime.lock
 	uv export --frozen --no-dev --extra login --no-emit-project --no-header --quiet -o /tmp/wodup-requirements-login.lock

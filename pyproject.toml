@@ -19,7 +19,7 @@ classifiers = [
     "Topic :: Utilities",
 ]
 dependencies = [
-    "mcp-account-kit[web]>=0.1.0,<0.2",
+    "mcp-account-kit[web]>=0.2.0,<0.3",
     "fastmcp==4.1.2",
     "httpx>=0.28.1",
     "cryptography>=50.0.0",
