@@ -46,7 +46,7 @@ Read tools are **R0 read-only**; Strength WOD logging uses **R2 prepare + confir
 | `wodup_prepare_wod_log` | R0 read | Validate Strength WOD sets/loads, show diff & prior best, mint a 10-minute `confirm_token` (no write) |
 | `wodup_commit_wod_log` | R2 write | Commit a prepared Strength WOD log using a single-use `confirm_token` (requires `WODUP_WRITES_ENABLED=1`) |
 | `wodup_get_weigh_ins` | R0 read | Read logged bodyweight, body fat %, and circumference measurements |
-| `wodup_prepare_weigh_in` | R0 read | Validate bodyweight/biometrics, preview against latest weigh-in, mint a 10-minute `confirm_token` |
+| `wodup_prepare_weigh_in` | R0 read | Validate bodyweight/biometrics, preview against latest weigh-in, mint a 10-minute `confirm_token`; updates can remove stored values with `clear_fields` |
 | `wodup_commit_weigh_in` | R2 write | Commit a prepared weigh-in create/update using a single-use `confirm_token` (requires `WODUP_WRITES_ENABLED=1`) |
 | `wodup_get_progress_photos` | R0 read | Read logged progress photos (date, angle, uploader, visibility, and image URLs) |
 

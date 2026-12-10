@@ -49,7 +49,7 @@ and operator kill-switch `wodup-mcp freeze` / `unfreeze`):
 | `wodup_prepare_wod_log` | R0 read | Validates Strength WOD components/sets in 1 combined GraphQL query, mints 10m single-use `confirm_token` |
 | `wodup_commit_wod_log` | R2 write | Durable per-person write ledger + append-only `write-audit.jsonl`, TOCTOU live re-check, full-merge update, replay idempotency |
 | `wodup_get_weigh_ins` | R0 read | Logged bodyweight, body fat %, and circumference measurements |
-| `wodup_prepare_weigh_in` | R0 read | Validates weigh-in create/update, previews against latest entry, mints 10m kind-fenced `wwin_` `confirm_token` |
+| `wodup_prepare_weigh_in` | R0 read | Validates weigh-in create/update (updates may `clear_fields`, sent as explicit nulls; omitted fields are kept), previews against latest entry, mints 10m kind-fenced `wwin_` `confirm_token` |
 | `wodup_commit_weigh_in` | R2 write | Durable R2 `CreateWeighIn`/`UpdateWeighIn` with full-merge update preservation and replay idempotency |
 | `wodup_get_progress_photos` | R0 read | Logged progress photos metadata (date, angle, uploader, visibility, HTTPS image/thumbnail URLs) |
 

@@ -2,6 +2,25 @@
 
 All notable changes to `wodup-mcp` are documented here.
 
+## [0.5.0] - 2026-12-10
+
+### Changed
+
+- `surface.json` records full MCP tool declarations (input and output schemas) and per-section coverage status.
+
+### Added
+
+- `wodup_prepare_weigh_in` accepts `clear_fields` (update only) to remove stored measurements or notes from an existing weigh-in; cleared fields are sent to WodUp as explicit nulls and shown as `cleared=...` in the preview. Omitted arguments still keep stored values.
+
+### Fixed
+
+- Weigh-in updates that change only notes, units, `taken_at` or cleared fields are no longer rejected for missing a measurement; updates that would leave a weigh-in with no measurement are refused at prepare and re-checked at commit.
+
+### Upgrade
+
+- Action required: none.
+- Rollback: compatible with 0.4.3.
+
 ## [0.4.3] - 2026-12-02
 
 ### Changed
