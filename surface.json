@@ -86,6 +86,7 @@
         "arm",
         "body_fat_percent",
         "chest",
+        "clear_fields",
         "existing_weigh_in_id",
         "hip",
         "measurement_unit",

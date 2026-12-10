@@ -50,6 +50,12 @@ WEIGH_IN_BOUNDS: dict[str, tuple[str, float, float]] = {
     "thigh": ("thigh", 5.0, 250.0),
     "hip": ("hip", 5.0, 250.0),
 }
+# Fields an update may explicitly clear (sent as GraphQL null; an omitted key keeps the stored value).
+CLEARABLE_WEIGH_IN_FIELDS: dict[str, str] = {
+    **{py_key: gql_key for py_key, (gql_key, _lo, _hi) in WEIGH_IN_BOUNDS.items()},
+    "notes": "notes",
+}
+WEIGH_IN_METRIC_KEYS = tuple(gql_key for gql_key, _lo, _hi in WEIGH_IN_BOUNDS.values())
 
 # Per-process opaque instance identifier used to detect abandoned in_progress holds after a crash/restart.
 PROCESS_INSTANCE_ID = uuid.uuid4().hex
@@ -559,8 +565,14 @@ def validate_weigh_in_fields(
     taken_at: str | None,
     time_zone: str,
     notes: str | None,
+    clear_fields: list[str] | tuple[str, ...] = (),
+    is_update: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Validate weigh-in inputs and return ``(create_params, explicit_overrides)``."""
+    """Validate weigh-in inputs and return ``(create_params, explicit_overrides)``.
+
+    Cleared fields appear in ``explicit_overrides`` with value ``None`` so the update patch sends an
+    explicit GraphQL null; a missing argument means "keep the stored value", never "clear".
+    """
     gql_values: dict[str, Any] = {}
     explicit: dict[str, Any] = {}
     has_metric = False
@@ -574,7 +586,17 @@ def validate_weigh_in_fields(
         gql_values[gql_key] = rounded
         explicit[gql_key] = rounded
         has_metric = True
-    if not has_metric:
+
+    cleared = list(dict.fromkeys(clear_fields or ()))
+    if cleared and not is_update:
+        raise invalid("clear_fields requires existing_weigh_in_id; a new weigh-in has nothing to clear")
+    for py_key in cleared:
+        if py_key not in CLEARABLE_WEIGH_IN_FIELDS:
+            raise invalid(f"clear_fields entries must be one of: {', '.join(CLEARABLE_WEIGH_IN_FIELDS)}")
+        if measurements.get(py_key) is not None or (py_key == "notes" and notes is not None):
+            raise invalid(f"{py_key} cannot be both set and cleared in one request")
+
+    if not has_metric and not is_update:
         raise invalid(
             "At least one measurement (weight, body_fat_percent, waist, chest, arm, thigh, or hip) is required"
         )
@@ -601,6 +623,11 @@ def validate_weigh_in_fields(
         gql_values["notes"] = cleaned
         explicit["notes"] = cleaned
 
+    for py_key in cleared:
+        explicit[CLEARABLE_WEIGH_IN_FIELDS[py_key]] = None
+    if is_update and not explicit:
+        raise invalid("An update needs at least one change: a new measurement, units, taken_at, notes, or clear_fields")
+
     create_params: dict[str, Any] = {
         **gql_values,
         "weightUnit": w_unit,
@@ -609,6 +636,15 @@ def validate_weigh_in_fields(
         "timeZone": time_zone or "UTC",
     }
     return create_params, explicit
+
+
+def require_weigh_in_measurement(params: dict[str, Any]) -> None:
+    """Refuse an update that would leave the weigh-in without any measurement."""
+    if not any(params.get(key) is not None for key in WEIGH_IN_METRIC_KEYS):
+        raise invalid(
+            "The update would leave no measurement on this weigh-in; keep at least one of weight, "
+            "body_fat_percent, waist, chest, arm, thigh, or hip"
+        )
 
 
 def build_weigh_in_update_patch(
@@ -649,6 +685,7 @@ def format_weigh_in_preview(
     params: dict[str, Any],
     existing_id: str | None,
     latest: dict[str, Any] | None,
+    cleared: list[str] | tuple[str, ...] = (),
 ) -> str:
     parts: list[str] = []
     if params.get("weight") is not None:
@@ -659,6 +696,8 @@ def format_weigh_in_preview(
     for k in ("waist", "chest", "arm", "thigh", "hip"):
         if params.get(k) is not None:
             parts.append(f"{k}={params[k]}{m_unit}")
+    if cleared:
+        parts.append(f"cleared={'+'.join(cleared)}")
     metrics_str = ", ".join(parts)
     target = f"weigh_in_id={existing_id}" if existing_id else f"taken_at={params.get('takenAt')}"
     lines = [f"Prepared WodUp weigh-in [{action.upper()}] ({target}): {metrics_str}"]

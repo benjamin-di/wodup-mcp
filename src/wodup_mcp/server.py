@@ -558,6 +558,13 @@ def build_server(
         existing_weigh_in_id: Annotated[
             str | None, Field(max_length=64, description="Pass explicitly to update an existing weigh-in.")
         ] = None,
+        clear_fields: Annotated[
+            list[Literal["weight", "body_fat_percent", "waist", "chest", "arm", "thigh", "hip", "notes"]] | None,
+            Field(
+                max_length=8,
+                description="Update only: fields to remove from the weigh-in. Omitted fields are kept, never cleared.",
+            ),
+        ] = None,
     ) -> ToolResult:
         """Validate a WodUp weigh-in, show preview against latest entry, and mint a 10m confirm_token."""
         data = await _run_sync(
@@ -574,6 +581,7 @@ def build_server(
                 taken_at=taken_at,
                 notes=notes,
                 existing_weigh_in_id=existing_weigh_in_id,
+                clear_fields=list(clear_fields) if clear_fields else None,
             )
         )
         return _result(data, data["summary"])

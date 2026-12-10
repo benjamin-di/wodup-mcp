@@ -707,6 +707,61 @@ def test_weigh_in_read_prepare_commit_update_and_cross_token_fencing(tmp_path: P
     assert r_null["error"]["code"] == "outcome_unknown"
 
 
+def test_weigh_in_update_clears_fields_with_explicit_null(tmp_path: Path) -> None:
+    captured: list[dict[str, Any]] = []
+    handlers = _base_handlers()
+    orig_update = handlers["UpdateWeighIn"]
+
+    def _cap_update(v: dict[str, Any]) -> dict[str, Any]:
+        captured.append(v["input"]["patch"])
+        return orig_update(v)
+
+    handlers["UpdateWeighIn"] = _cap_update
+    svc, _ = _make_service(tmp_path, handlers)
+
+    # Clear-only update: no new measurement, only removal of a wrong-method body fat value.
+    prep = svc.prepare_weigh_in(existing_weigh_in_id="wi-100", clear_fields=["body_fat_percent"])
+    assert prep["preview"]["weigh_in"]["bodyFatPercent"] is None
+    assert prep["preview"]["weigh_in"]["weight"] == 82.5
+    assert "cleared=body_fat_percent" in prep["summary"]
+    receipt = svc.commit_weigh_in(confirm_token=prep["confirm_token"])
+    assert receipt["status"] == "updated"
+    # WodUp must receive an explicit null; an omitted key would keep the old value.
+    assert "bodyFatPercent" in captured[0]
+    assert captured[0]["bodyFatPercent"] is None
+    assert receipt["weigh_in"]["body_fat_percent"] is None
+    assert receipt["weigh_in"]["weight"] == 82.5
+    assert receipt["weigh_in"]["waist"] == 84.0
+    assert receipt["weigh_in"]["notes"] == "Morning scale"
+
+    # A notes-only change to an existing weigh-in is a legitimate update.
+    prep_notes = svc.prepare_weigh_in(existing_weigh_in_id="wi-100", notes="DXA")
+    assert prep_notes["preview"]["weigh_in"]["notes"] == "DXA"
+    assert prep_notes["preview"]["weigh_in"]["bodyFatPercent"] == 15.2
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "fragment"),
+    [
+        ({"clear_fields": ["body_fat_percent"]}, "existing_weigh_in_id"),
+        (
+            {"existing_weigh_in_id": "wi-100", "body_fat_percent": 14.0, "clear_fields": ["body_fat_percent"]},
+            "both set and cleared",
+        ),
+        ({"existing_weigh_in_id": "wi-100", "clear_fields": ["weight", "body_fat_percent", "waist"]}, "measurement"),
+        ({"existing_weigh_in_id": "wi-100", "clear_fields": ["shoe_size"]}, "clear_fields"),
+        ({"existing_weigh_in_id": "wi-100"}, "change"),
+        ({}, "measurement"),
+    ],
+)
+def test_weigh_in_clear_fields_rejects_invalid_requests(tmp_path: Path, kwargs: dict[str, Any], fragment: str) -> None:
+    svc, _ = _make_service(tmp_path, _base_handlers())
+    with pytest.raises(WodupError) as exc:
+        svc.prepare_weigh_in(**kwargs)
+    assert exc.value.code == "invalid_argument"
+    assert fragment in str(exc.value.payload())
+
+
 def test_create_and_update_serialize_details_as_json_string_and_support_timed_holds(tmp_path: Path) -> None:
     captured: list[tuple[str, dict[str, Any]]] = []
     handlers = _base_handlers()

@@ -50,6 +50,7 @@ from .writes import (
     format_preview_text,
     format_weigh_in_preview,
     prior_loads_by_movement,
+    require_weigh_in_measurement,
     validate_weigh_in_fields,
     wod_preview_url,
 )
@@ -909,6 +910,7 @@ class WodupService:
         taken_at: str | None = None,
         notes: str | None = None,
         existing_weigh_in_id: str | None = None,
+        clear_fields: list[str] | None = None,
     ) -> dict[str, Any]:
         """Validate and prepare a WodUp weigh-in create/update, minting a 10m single-use confirm_token."""
         self._check_connected()
@@ -954,7 +956,10 @@ class WodupService:
                 taken_at=taken_at,
                 time_zone=tz,
                 notes=notes,
+                clear_fields=tuple(clear_fields or ()),
+                is_update=existing_id is not None,
             )
+            cleared = list(dict.fromkeys(clear_fields or ()))
 
             existing_list = [w for w in (user.get("weighIns") or []) if isinstance(w, dict)]
             existing_list.sort(key=lambda w: str(w.get("takenAt") or ""), reverse=True)
@@ -967,6 +972,7 @@ class WodupService:
                     raise invalid(f"existing_weigh_in_id '{existing_id}' was not found on your WodUp account")
                 action = "update"
                 preview_params = build_weigh_in_update_patch(matched, explicit_overrides, defaults=create_params)
+                require_weigh_in_measurement(preview_params)
             else:
                 action = "create"
                 preview_params = create_params
@@ -1009,6 +1015,7 @@ class WodupService:
                     params=preview_params,
                     existing_id=existing_id,
                     latest=latest_norm,
+                    cleared=cleared,
                 ),
             }
         except WodupError as exc:
@@ -1063,6 +1070,7 @@ class WodupService:
                         dict(entry.get("explicit_overrides") or {}),
                         defaults=dict(entry.get("create_params") or {}),
                     )
+                    require_weigh_in_measurement(patch)
                     resp = self._backend.execute_mutation(
                         "UpdateWeighIn",
                         {"input": {"weighInId": existing_id, "patch": patch}},
