@@ -2,116 +2,1336 @@
   "schema": 1,
   "service": "wodup-mcp",
   "coverage": {
-    "tools": 13,
-    "prompts": 0,
-    "resources": 0,
-    "resource_templates": 0,
-    "instructions": 0,
-    "cli": 0,
-    "environment": 0,
-    "configuration": 0,
-    "profiles": 0,
-    "web": 6
+    "tools": "complete",
+    "prompts": "not-applicable",
+    "resources": "not-applicable",
+    "resource_templates": "not-applicable",
+    "instructions": "unsupported",
+    "cli": "unsupported",
+    "environment": "unsupported",
+    "configuration": "not-applicable",
+    "profiles": "not-applicable",
+    "web": "complete"
   },
   "tools": [
     {
       "name": "wodup_commit_weigh_in",
-      "parameters": [
-        "confirm_token"
-      ]
+      "title": "Commit WodUp weigh-in log",
+      "description": "Commit a prepared WodUp weigh-in with its 10m single-use confirm_token (R2 write; idempotent).",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "confirm_token": {
+            "description": "Single-use confirm_token returned by wodup_prepare_weigh_in after user confirmation.",
+            "maxLength": 128,
+            "minLength": 8,
+            "type": "string"
+          }
+        },
+        "required": [
+          "confirm_token"
+        ]
+      },
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "replayed": {
+            "title": "Replayed",
+            "type": "boolean"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "weigh_in": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Weigh In"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Error"
+          }
+        },
+        "required": [
+          "action",
+          "replayed",
+          "status"
+        ],
+        "title": "CommitWeighInResult",
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "_meta": {
+        "fastmcp": {
+          "tags": []
+        }
+      }
     },
     {
       "name": "wodup_commit_wod_log",
-      "parameters": [
-        "confirm_token"
-      ]
+      "title": "Commit WodUp Strength WOD log",
+      "description": "Commit a prepared Strength WOD log with its 10m single-use confirm_token (R2 write; idempotent).",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "confirm_token": {
+            "description": "Single-use confirm_token returned by wodup_prepare_wod_log after user confirmation.",
+            "maxLength": 128,
+            "minLength": 8,
+            "type": "string"
+          }
+        },
+        "required": [
+          "confirm_token"
+        ]
+      },
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "wod_id": {
+            "title": "Wod Id",
+            "type": "string"
+          },
+          "replayed": {
+            "title": "Replayed",
+            "type": "boolean"
+          },
+          "committed_count": {
+            "title": "Committed Count",
+            "type": "integer"
+          },
+          "failed_count": {
+            "title": "Failed Count",
+            "type": "integer"
+          },
+          "verified_result_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Verified Result Ids",
+            "type": "array"
+          },
+          "outcomes": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Outcomes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "wod_id",
+          "replayed",
+          "committed_count",
+          "failed_count",
+          "verified_result_ids",
+          "outcomes"
+        ],
+        "title": "CommitWodLogResult",
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "_meta": {
+        "fastmcp": {
+          "tags": []
+        }
+      }
     },
     {
       "name": "wodup_connect",
-      "parameters": []
+      "title": "Connect WodUp",
+      "description": "Return the fixed Connections URL or local CLI command to sign in to WodUp. Never starts a browser.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Url"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expires At"
+          },
+          "how": {
+            "title": "How",
+            "type": "string"
+          }
+        },
+        "required": [
+          "how"
+        ],
+        "title": "ConnectResult",
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "_meta": {
+        "fastmcp": {
+          "tags": []
+        }
+      }
     },
     {
       "name": "wodup_get_movement_history",
-      "parameters": [
-        "limit",
-        "movement"
-      ]
+      "title": "Get WodUp movement history",
+      "description": "Search a WodUp movement by name and return its strength PRs and chronological logged results.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "movement": {
+            "description": "Movement name to search (e.g. 'Back Squat', 'Deadlift').",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "limit": {
+            "default": 25,
+            "description": "Maximum chronological results to return (1-100).",
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "movement"
+        ]
+      },
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "movement": {
+            "additionalProperties": true,
+            "title": "Movement",
+            "type": "object"
+          },
+          "strength_prs": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Strength Prs",
+            "type": "array"
+          },
+          "results": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Results",
+            "type": "array"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "movement",
+          "strength_prs",
+          "results",
+          "truncated"
+        ],
+        "title": "MovementHistoryResult",
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "_meta": {
+        "fastmcp": {
+          "tags": []
+        }
+      }
     },
     {
       "name": "wodup_get_progress_photos",
-      "parameters": [
-        "limit"
-      ]
+      "title": "Get WodUp progress photos",
+      "description": "Read logged WodUp progress photos (date, angle, uploader, visibility, and HTTPS image URLs).",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "default": 25,
+            "description": "Maximum progress photos to return (default 25).",
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          }
+        }
+      },
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "total_count": {
+            "title": "Total Count",
+            "type": "integer"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "photos": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Photos",
+            "type": "array"
+          }
+        },
+        "required": [
+          "count",
+          "total_count",
+          "truncated",
+          "photos"
+        ],
+        "title": "ProgressPhotosResult",
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "_meta": {
+        "fastmcp": {
+          "tags": []
+        }
+      }
     },
     {
       "name": "wodup_get_prs",
-      "parameters": [
-        "duration_days",
-        "limit",
-        "movement"
-      ]
+      "title": "Get WodUp PRs and stats",
+      "description": "Read heaviest logged loads, top movement volume counts, and overall PR/activity summary.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "movement": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional case-insensitive substring filter on movement name (e.g. 'Squat')."
+          },
+          "duration_days": {
+            "default": 90,
+            "description": "Window in days for summary PR/active-day counts (default 90).",
+            "maximum": 3650,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "limit": {
+            "default": 30,
+            "description": "Maximum entries per list (1-100).",
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          }
+        }
+      },
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "summary": {
+            "additionalProperties": true,
+            "title": "Summary",
+            "type": "object"
+          },
+          "heaviest_loads": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Heaviest Loads",
+            "type": "array"
+          },
+          "top_movements": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Top Movements",
+            "type": "array"
+          }
+        },
+        "required": [
+          "summary",
+          "heaviest_loads",
+          "top_movements"
+        ],
+        "title": "PrsResult",
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "_meta": {
+        "fastmcp": {
+          "tags": []
+        }
+      }
     },
     {
       "name": "wodup_get_schedule",
-      "parameters": [
-        "end_date",
-        "limit",
-        "start_date"
-      ]
+      "title": "Get WodUp gym WOD schedule",
+      "description": "Read today's and upcoming programmed WODs across your subscribed WodUp gyms.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "start_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Start date in YYYY-MM-DD (defaults to today; max 31-day span)."
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "End date in YYYY-MM-DD (defaults to 6 days after start_date)."
+          },
+          "limit": {
+            "default": 25,
+            "description": "Maximum number of scheduled WODs to return (1-100).",
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          }
+        }
+      },
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "start_date": {
+            "title": "Start Date",
+            "type": "string"
+          },
+          "end_date": {
+            "title": "End Date",
+            "type": "string"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "wods": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Wods",
+            "type": "array"
+          }
+        },
+        "required": [
+          "start_date",
+          "end_date",
+          "count",
+          "truncated",
+          "wods"
+        ],
+        "title": "ScheduleResult",
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "_meta": {
+        "fastmcp": {
+          "tags": []
+        }
+      }
     },
     {
       "name": "wodup_get_timeline",
-      "parameters": [
-        "end_date",
-        "limit",
-        "response_format",
-        "start_date"
-      ]
+      "title": "Get WodUp workout timeline",
+      "description": "List completed WodUp workouts, scores, scaling, RPE, PR flags, and notes for a date range.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "start_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Start date in YYYY-MM-DD (defaults to 14 days ago; max 90-day span)."
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "End date in YYYY-MM-DD (defaults to today)."
+          },
+          "response_format": {
+            "default": "concise",
+            "description": "'concise' (default, compact) or 'detailed' (includes coach notes and raw details).",
+            "enum": [
+              "concise",
+              "detailed"
+            ],
+            "type": "string"
+          },
+          "limit": {
+            "default": 25,
+            "description": "Maximum number of completed workouts to return (1-100).",
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          }
+        }
+      },
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "start_date": {
+            "title": "Start Date",
+            "type": "string"
+          },
+          "end_date": {
+            "title": "End Date",
+            "type": "string"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "workouts": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Workouts",
+            "type": "array"
+          }
+        },
+        "required": [
+          "start_date",
+          "end_date",
+          "count",
+          "truncated",
+          "workouts"
+        ],
+        "title": "TimelineResult",
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "_meta": {
+        "fastmcp": {
+          "tags": []
+        }
+      }
     },
     {
       "name": "wodup_get_weigh_ins",
-      "parameters": [
-        "limit"
-      ]
+      "title": "Get WodUp weigh-ins & body measurements",
+      "description": "Read your logged WodUp weigh-ins (bodyweight, body fat %, and circumference measurements).",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "default": 25,
+            "description": "Maximum weigh-ins to return (default 25).",
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          }
+        }
+      },
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "total_count": {
+            "title": "Total Count",
+            "type": "integer"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "weigh_ins": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Weigh Ins",
+            "type": "array"
+          }
+        },
+        "required": [
+          "count",
+          "total_count",
+          "truncated",
+          "weigh_ins"
+        ],
+        "title": "WeighInsResult",
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "_meta": {
+        "fastmcp": {
+          "tags": []
+        }
+      }
     },
     {
       "name": "wodup_get_workout",
-      "parameters": [
-        "wod_id"
-      ]
+      "title": "Get WodUp workout details",
+      "description": "Fetch full WOD details: components, movements, coach/pre/post instructions, and your logged results.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "wod_id": {
+            "description": "WodUp WOD ID from timeline or schedule.",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "wod_id"
+        ]
+      },
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "wod_id": {
+            "title": "Wod Id",
+            "type": "string"
+          },
+          "components": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Components",
+            "type": "array"
+          },
+          "results": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Results",
+            "type": "array"
+          }
+        },
+        "required": [
+          "wod_id",
+          "components",
+          "results"
+        ],
+        "title": "WorkoutDetailResult",
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "_meta": {
+        "fastmcp": {
+          "tags": []
+        }
+      }
     },
     {
       "name": "wodup_prepare_weigh_in",
-      "parameters": [
-        "arm",
-        "body_fat_percent",
-        "chest",
-        "clear_fields",
-        "existing_weigh_in_id",
-        "hip",
-        "measurement_unit",
-        "notes",
-        "taken_at",
-        "thigh",
-        "waist",
-        "weight",
-        "weight_unit"
-      ]
+      "title": "Prepare WodUp weigh-in log (preview only)",
+      "description": "Validate a WodUp weigh-in, show preview against latest entry, and mint a 10m confirm_token.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "weight": {
+            "anyOf": [
+              {
+                "maximum": 400.0,
+                "minimum": 20.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Bodyweight (default kg)."
+          },
+          "body_fat_percent": {
+            "anyOf": [
+              {
+                "maximum": 75.0,
+                "minimum": 1.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Body fat percentage."
+          },
+          "waist": {
+            "anyOf": [
+              {
+                "maximum": 250.0,
+                "minimum": 5.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Waist measurement (default cm)."
+          },
+          "chest": {
+            "anyOf": [
+              {
+                "maximum": 250.0,
+                "minimum": 5.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Chest measurement (default cm)."
+          },
+          "arm": {
+            "anyOf": [
+              {
+                "maximum": 250.0,
+                "minimum": 5.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Arm measurement (default cm)."
+          },
+          "thigh": {
+            "anyOf": [
+              {
+                "maximum": 250.0,
+                "minimum": 5.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Thigh measurement (default cm)."
+          },
+          "hip": {
+            "anyOf": [
+              {
+                "maximum": 250.0,
+                "minimum": 5.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Hip measurement (default cm)."
+          },
+          "weight_unit": {
+            "anyOf": [
+              {
+                "enum": [
+                  "kg",
+                  "lb"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "'kg' or 'lb' (defaults to account unit)."
+          },
+          "measurement_unit": {
+            "anyOf": [
+              {
+                "enum": [
+                  "cm",
+                  "in"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "'cm' or 'in' (defaults to account unit)."
+          },
+          "taken_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional ISO-8601 date (YYYY-MM-DD) or timestamp (defaults to now UTC)."
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional notes (e.g. 'Withings', 'InBody')."
+          },
+          "existing_weigh_in_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Pass explicitly to update an existing weigh-in."
+          },
+          "clear_fields": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "weight",
+                    "body_fat_percent",
+                    "waist",
+                    "chest",
+                    "arm",
+                    "thigh",
+                    "hip",
+                    "notes"
+                  ],
+                  "type": "string"
+                },
+                "maxItems": 8,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Update only: fields to remove from the weigh-in. Omitted fields are kept, never cleared."
+          }
+        }
+      },
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "confirm_token": {
+            "title": "Confirm Token",
+            "type": "string"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "writes_today": {
+            "title": "Writes Today",
+            "type": "integer"
+          },
+          "daily_write_cap": {
+            "title": "Daily Write Cap",
+            "type": "integer"
+          },
+          "preview": {
+            "additionalProperties": true,
+            "title": "Preview",
+            "type": "object"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "confirm_token",
+          "expires_at",
+          "writes_today",
+          "daily_write_cap",
+          "preview",
+          "summary"
+        ],
+        "title": "PrepareWeighInResult",
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "_meta": {
+        "fastmcp": {
+          "tags": []
+        }
+      }
     },
     {
       "name": "wodup_prepare_wod_log",
-      "parameters": [
-        "done_on",
-        "entries",
-        "visibility",
-        "wod_id"
-      ]
+      "title": "Prepare WodUp Strength WOD log",
+      "description": "Validate Strength WOD sets/loads, show preview & prior bests, and mint a 10m confirm_token.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "wod_id": {
+            "description": "Exact WodUp WOD ID from wodup_get_schedule or timeline.",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "entries": {
+            "description": "One or more Strength component entries to log or update.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "component": {
+                  "description": "WOD component prefix (e.g. 'A1', 'B2') or exact wod_component_id from wodup_get_workout.",
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sets": {
+                  "description": "Ordered list of completed sets.",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "reps": {
+                        "anyOf": [
+                          {
+                            "maximum": 1000,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null,
+                        "description": "Completed reps for rep-based sets (1-1000)."
+                      },
+                      "duration": {
+                        "anyOf": [
+                          {
+                            "maximum": 7200,
+                            "minimum": 1,
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null,
+                        "description": "Hold/work duration for timed strength sets (e.g. planks)."
+                      },
+                      "duration_unit": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "seconds",
+                              "minutes"
+                            ],
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null,
+                        "description": "Duration unit ('seconds' or 'minutes', default 'seconds')."
+                      },
+                      "load": {
+                        "default": 0,
+                        "description": "Load lifted/added (0 for bodyweight, default 0).",
+                        "maximum": 2000,
+                        "minimum": 0,
+                        "type": "number"
+                      },
+                      "load_unit": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "kg",
+                              "lb"
+                            ],
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null,
+                        "description": "Optional unit override ('kg' or 'lb'); defaults to your WodUp unitDefaults."
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "maxItems": 30,
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "scaling": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "rx",
+                        "scaled"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "'rx' or 'scaled' (defaults to 'rx' on create; preserved on update when omitted)."
+                },
+                "rpe": {
+                  "anyOf": [
+                    {
+                      "maximum": 10,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "Optional RPE (0-10)."
+                },
+                "notes": {
+                  "anyOf": [
+                    {
+                      "maxLength": 2000,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "Optional athlete notes for this component."
+                },
+                "existing_result_id": {
+                  "anyOf": [
+                    {
+                      "maxLength": 64,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "Pass explicitly to update an already-logged result on this component."
+                }
+              },
+              "required": [
+                "component",
+                "sets"
+              ],
+              "type": "object"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "type": "array"
+          },
+          "done_on": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional YYYY-MM-DD date override (defaults to the WOD's occurs_on date)."
+          },
+          "visibility": {
+            "anyOf": [
+              {
+                "enum": [
+                  "PROGRAM_COACHES",
+                  "COACHES",
+                  "GYMS",
+                  "PRIVATE"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Result visibility (defaults to 'PROGRAM_COACHES' on create; preserved on update when omitted)."
+          }
+        },
+        "required": [
+          "wod_id",
+          "entries"
+        ]
+      },
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "confirm_token": {
+            "title": "Confirm Token",
+            "type": "string"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "writes_today": {
+            "title": "Writes Today",
+            "type": "integer"
+          },
+          "daily_write_cap": {
+            "title": "Daily Write Cap",
+            "type": "integer"
+          },
+          "preview": {
+            "additionalProperties": true,
+            "title": "Preview",
+            "type": "object"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "confirm_token",
+          "expires_at",
+          "writes_today",
+          "daily_write_cap",
+          "preview",
+          "summary"
+        ],
+        "title": "PrepareWodLogResult",
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "_meta": {
+        "fastmcp": {
+          "tags": []
+        }
+      }
     },
     {
       "name": "wodup_status",
-      "parameters": [
-        "check"
-      ]
+      "title": "WodUp status",
+      "description": "Report saved WodUp session status, daily request budget, and pushback pause state.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "check": {
+            "default": false,
+            "description": "When true, run a budgeted live GraphQL canary to verify the saved session.",
+            "type": "boolean"
+          }
+        }
+      },
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "signed_in": {
+            "title": "Signed In",
+            "type": "boolean"
+          },
+          "disconnected": {
+            "title": "Disconnected",
+            "type": "boolean"
+          },
+          "budget": {
+            "additionalProperties": true,
+            "title": "Budget",
+            "type": "object"
+          }
+        },
+        "required": [
+          "signed_in",
+          "disconnected",
+          "budget"
+        ],
+        "title": "StatusResult",
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "_meta": {
+        "fastmcp": {
+          "tags": []
+        }
+      }
     }
   ],
   "prompts": [],

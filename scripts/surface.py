@@ -37,17 +37,21 @@ WEB_ROUTES: tuple[dict[str, str], ...] = (
 
 
 def _extract_tools() -> list[dict[str, Any]]:
+    """Full MCP tool declarations as clients see them, so release planning can compare input schemas."""
+    from fastmcp import Client
+
     from wodup_mcp.config import Settings
     from wodup_mcp.server import build_server
 
+    async def _list(mcp: Any) -> list[dict[str, Any]]:
+        async with Client(mcp) as client:
+            tools = await client.list_tools()
+        return [t.model_dump(mode="json", by_alias=True, exclude_none=True) for t in tools]
+
     with tempfile.TemporaryDirectory() as tmp:
         mcp, _ = build_server(Settings(state_dir=Path(tmp)))
-        tools = asyncio.run(mcp.list_tools())
-    out: list[dict[str, Any]] = []
-    for tool in sorted(tools, key=lambda t: t.name):
-        params = sorted((tool.parameters or {}).get("properties", {}).keys())
-        out.append({"name": tool.name, "parameters": params})
-    return out
+        tools = asyncio.run(_list(mcp))
+    return sorted(tools, key=lambda t: t["name"])
 
 
 def extract() -> dict[str, Any]:
@@ -56,17 +60,19 @@ def extract() -> dict[str, Any]:
     return {
         "schema": 1,
         "service": "wodup-mcp",
+        # Fleet release contract vocabulary: complete | partial | unsupported | not-applicable.
+        # Server instructions, CLI subcommands and WODUP_* environment variables exist but are not extracted.
         "coverage": {
-            "tools": len(tools),
-            "prompts": 0,
-            "resources": 0,
-            "resource_templates": 0,
-            "instructions": 0,
-            "cli": 0,
-            "environment": 0,
-            "configuration": 0,
-            "profiles": 0,
-            "web": len(web),
+            "tools": "complete",
+            "prompts": "not-applicable",
+            "resources": "not-applicable",
+            "resource_templates": "not-applicable",
+            "instructions": "unsupported",
+            "cli": "unsupported",
+            "environment": "unsupported",
+            "configuration": "not-applicable",
+            "profiles": "not-applicable",
+            "web": "complete",
         },
         "tools": tools,
         "prompts": [],
