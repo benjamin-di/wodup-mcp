@@ -736,8 +736,36 @@ def test_weigh_in_update_clears_fields_with_explicit_null(tmp_path: Path) -> Non
 
     # A notes-only change to an existing weigh-in is a legitimate update.
     prep_notes = svc.prepare_weigh_in(existing_weigh_in_id="wi-100", notes="DXA")
+    assert "DXA" in prep_notes["summary"]
     assert prep_notes["preview"]["weigh_in"]["notes"] == "DXA"
     assert prep_notes["preview"]["weigh_in"]["bodyFatPercent"] == 15.2
+
+    prep_date = svc.prepare_weigh_in(existing_weigh_in_id="wi-100", taken_at="2026-12-01")
+    assert "taken_at=2026-12-01" in prep_date["summary"]
+
+
+@pytest.mark.parametrize("notes", ["", "   "])
+def test_weigh_in_update_rejects_blank_notes(tmp_path: Path, notes: str) -> None:
+    svc, _ = _make_service(tmp_path, _base_handlers())
+    with pytest.raises(WodupError) as exc:
+        svc.prepare_weigh_in(existing_weigh_in_id="wi-100", notes=notes)
+    assert exc.value.code == "invalid_argument"
+
+
+def test_weigh_in_clear_rechecks_that_a_measurement_remains(tmp_path: Path) -> None:
+    handlers = _base_handlers()
+
+    def unexpected_update(_variables: dict[str, Any]) -> dict[str, Any]:
+        pytest.fail("UpdateWeighIn would clear the only remaining measurement")
+
+    handlers["UpdateWeighIn"] = unexpected_update
+    svc, _ = _make_service(tmp_path, handlers)
+    prep = svc.prepare_weigh_in(existing_weigh_in_id="wi-100", clear_fields=["body_fat_percent"])
+    live = handlers["WeighIns"]["currentUser"]["weighIns"][0]
+    live.update(weight=None, waist=None)
+    receipt = svc.commit_weigh_in(confirm_token=prep["confirm_token"])
+    assert receipt["status"] == "failed"
+    assert receipt["error"]["code"] == "invalid_argument"
 
 
 @pytest.mark.parametrize(

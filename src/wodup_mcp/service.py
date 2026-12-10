@@ -1015,6 +1015,7 @@ class WodupService:
                     params=preview_params,
                     existing_id=existing_id,
                     latest=latest_norm,
+                    changes=explicit_overrides if existing_id else {},
                     cleared=cleared,
                 ),
             }

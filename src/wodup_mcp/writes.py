@@ -620,6 +620,8 @@ def validate_weigh_in_fields(
         if not isinstance(notes, str) or len(notes) > 500:
             raise invalid("notes must be a string up to 500 characters")
         cleaned = clean_text(notes, max_len=500)
+        if is_update and cleaned is None:
+            raise invalid("Blank notes on update. Omit notes to keep them or use clear_fields to remove them")
         gql_values["notes"] = cleaned
         explicit["notes"] = cleaned
 
@@ -685,6 +687,7 @@ def format_weigh_in_preview(
     params: dict[str, Any],
     existing_id: str | None,
     latest: dict[str, Any] | None,
+    changes: dict[str, Any],
     cleared: list[str] | tuple[str, ...] = (),
 ) -> str:
     parts: list[str] = []
@@ -696,6 +699,10 @@ def format_weigh_in_preview(
     for k in ("waist", "chest", "arm", "thigh", "hip"):
         if params.get(k) is not None:
             parts.append(f"{k}={params[k]}{m_unit}")
+    if "takenAt" in changes:
+        parts.append(f"taken_at={changes['takenAt']}")
+    if note_excerpt := clean_text(changes.get("notes"), max_len=80):
+        parts.append(f"notes={note_excerpt!r}")
     if cleared:
         parts.append(f"cleared={'+'.join(cleared)}")
     metrics_str = ", ".join(parts)
