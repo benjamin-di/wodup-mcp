@@ -2,6 +2,17 @@
 
 All notable changes to `wodup-mcp` are documented here.
 
+## [0.5.1] - 2026-12-12
+
+### Fixed
+
+- Keep the application signed out after explicit logout until the user chooses to sign in again.
+
+### Upgrade
+
+- Action required: none.
+- Rollback: compatible. Restore 0.5.0 with its locked dependencies.
+
 ## [0.5.0] - 2026-12-10
 
 ### Changed

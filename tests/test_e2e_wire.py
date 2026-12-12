@@ -417,7 +417,7 @@ def test_e2e_connections_full_lifecycle_over_http(tmp_path: Path, monkeypatch: A
         # 2. Unauthenticated GET /connections/ -> 303 /connections/login with security headers.
         unauth = client.get("/connections/", headers=browser_headers)
         assert unauth.status_code == 303
-        assert unauth.headers["location"] == "/connections/login"
+        assert unauth.headers["location"] == "/connections/login?automatic=1"
         assert unauth.headers.get("x-frame-options") == "DENY"
         assert "no-store" in (unauth.headers.get("cache-control") or "")
 

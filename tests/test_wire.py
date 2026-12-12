@@ -145,7 +145,7 @@ def test_connections_middleware_headers_host_guard_and_attempt_fence(tmp_path: P
         # Unauthenticated /connections/ redirects to /connections/login with PAGE_HEADERS from BrowserAuth.middleware.
         idx = client.get("/connections/")
         assert idx.status_code == 303
-        assert idx.headers["location"] == "/connections/login"
+        assert idx.headers["location"] == "/connections/login?automatic=1"
         assert idx.headers.get("x-frame-options") == "DENY"
         assert "no-store" in (idx.headers.get("cache-control") or "")
 

@@ -363,9 +363,9 @@ mcp==2.3.0 \
     --hash=sha256:8b147a50441cf059dc88c684e0aeed3687f0aa0f39c6cde7b90330effd2b34d8 \
     --hash=sha256:dd0c44c089d16453e8ae31a3877a0054d7a2314caaa81f5e0541b9b1734b2377
     # via fastmcp-slim
-mcp-account-kit==0.2.0 \
-    --hash=sha256:3471c6831f068abfb7ccafde42759465ece1f89969993afc57ab2fb9f0034f8a \
-    --hash=sha256:9a87e29126bf43db62464e6ed3fc0a0c048413cd359cd5b10aa45adcfa5f2e03
+mcp-account-kit==0.4.1 \
+    --hash=sha256:1216a8fad52798fbd6adbdbea0513d27745c83b304b1de2e1afb4f1f4f54ee92 \
+    --hash=sha256:cb28ea5076440c8028b3c2df427e2125092e9ccb384b0bc4e738e67dcf264ff4
     # via wodup-mcp
 mcp-types==2.3.0 \
     --hash=sha256:968efdbdaedfab06adae40d378a34395f1090c5921d4be3c9cde283aaf76d91d \
@@ -559,6 +559,7 @@ python-multipart==0.0.34 \
     # via
     #   fastmcp-slim
     #   mcp
+    #   mcp-account-kit
     #   wodup-mcp
 pywin32==312 ; sys_platform == 'win32' \
     --hash=sha256:59aba5d5940842075343a5ddc6b11f1cdf0d1567fe745290359dfbcc7c2eb831 \
@@ -766,9 +767,9 @@ secretstorage==3.5.0 ; sys_platform == 'linux' \
     --hash=sha256:0ce65888c0725fcb2c5bc0fdb8e5438eece02c523557ea40ce0703c266248137 \
     --hash=sha256:f04b8e4689cbce351744d5537bf6b1329c6fc68f91fa666f60a380edddcd11be
     # via keyring
-signin-window==0.17.1 \
-    --hash=sha256:6aff0bbc8f016caf6028faaf45292edef3336db4bf31e6c4f67db311cae176c0 \
-    --hash=sha256:96ee2aa7e1f58917c3477ac06d4e3eae29c380b3914bd9fcdda732c592743c79
+signin-window==0.21.0 \
+    --hash=sha256:0e39fc658960e11f35e57a5bb9f0021cd4137f61eef11faf2694fc67b266dee1 \
+    --hash=sha256:cd17adf90bb7f9d83ad18708eff0beb71ab33b229b141ba2c26bbc5f69990ec6
     # via
     #   mcp-account-kit
     #   wodup-mcp
