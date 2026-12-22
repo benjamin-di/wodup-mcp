@@ -2,6 +2,19 @@
 
 All notable changes to `wodup-mcp` are documented here.
 
+## [0.5.2] - 2026-12-22
+
+### Fixed
+
+- Keep a finished WodUp sign-in when the page was closed: the server now runs the sign-in relay for its whole life and closes open sign-in windows on shutdown. Before, only an open page noticed that the sign-in had finished.
+- The login service cancels a sign-in window that nobody has followed for two minutes, so a crash no longer blocks the next sign-in until the time limit.
+- Move to mcp-account-kit 0.4.2 and signin-window 1.0.
+
+### Upgrade
+
+- Action required: None.
+- Rollback: compatible with the previous version.
+
 ## [0.5.1] - 2026-12-12
 
 ### Fixed
