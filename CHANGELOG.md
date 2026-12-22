@@ -2,6 +2,17 @@
 
 All notable changes to `wodup-mcp` are documented here.
 
+## [0.5.3] - 2026-12-23
+
+### Fixed
+
+- Trying a sign-in again while another one is open no longer uses up the link: it keeps working once the other sign-in has ended.
+
+### Upgrade
+
+- Action required: None.
+- Rollback: compatible with the previous version.
+
 ## [0.5.2] - 2026-12-22
 
 ### Fixed
