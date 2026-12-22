@@ -1,6 +1,6 @@
 # Hosted Connections (`signin-window`)
 
-`wodup-mcp` uses `signin-window[oidc]>=0.17.1,<0.18` for human-only browser
+`wodup-mcp` uses `signin-window[oidc]>=1,<2` for human-only browser
 sign-in:
 
 ```text

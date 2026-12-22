@@ -19,12 +19,12 @@ classifiers = [
     "Topic :: Utilities",
 ]
 dependencies = [
-    "mcp-account-kit[web]>=0.4.1,<0.5",
+    "mcp-account-kit[web]>=0.4.2,<0.5",
     "fastmcp==4.1.2",
     "httpx>=0.28.1",
     "cryptography>=50.0.0",
     "platformdirs>=4.3",
-    "signin-window[oidc]>=0.21.0,<0.22",
+    "signin-window[oidc]>=1,<2",
     "account-connections>=1.7.2,<2",
     "starlette>=1.3.1,<2",
     "joserfc>=1.7.6",
