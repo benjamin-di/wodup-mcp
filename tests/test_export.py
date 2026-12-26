@@ -65,7 +65,6 @@ def test_export_account_writes_json_csv_and_photos_with_0600_perms(tmp_path: Pat
     assert backend.timeline_calls == 3
 
     json_path = Path(summary["json_path"])
-    assert json_path.exists()
     if os.name != "nt":
         assert (json_path.stat().st_mode & 0o777) == 0o600
     archive = json.loads(json_path.read_text(encoding="utf-8"))
@@ -74,11 +73,9 @@ def test_export_account_writes_json_csv_and_photos_with_0600_perms(tmp_path: Pat
     assert archive["weigh_ins"]["count"] == 1
     assert archive["progress_photos"]["count"] == 1
     photo_local = Path(archive["progress_photos"]["photos"][0]["local_file"])
-    assert photo_local.exists()
     assert photo_local.read_bytes().startswith(b"\xff\xd8\xff\xe0")
 
     csv_path = Path(summary["csv_path"])
-    assert csv_path.exists()
     with csv_path.open("r", encoding="utf-8") as fh:
         rows = list(csv.reader(fh))
     assert rows[0][0] == "date"
